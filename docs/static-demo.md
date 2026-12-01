@@ -8,7 +8,7 @@ saved encrypted in the visitor's browser, with public workspace names.
 
 ## Local build
 
-Use Node 24 or newer and install dependencies in this checkout:
+Use Node.js 24.15 or a newer 24.x release, or Node.js 26+. Install dependencies in this checkout:
 
 ```sh
 npm ci

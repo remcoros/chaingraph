@@ -194,6 +194,16 @@ function buildWalletRowTagIndex(
   );
 }
 
+function relatedSelectionEntity(row: WalletRow) {
+  return {
+    id: row.key,
+    address: row.address,
+    txid: row.txid,
+    transactionIds:
+      row.kind === 'address' && row.relationshipDirection ? row.contextTransactionIds : undefined,
+  };
+}
+
 function walletCategoryScanState(
   findings: Workspace['analysis']['findings'],
   currentAnalysis: AnalysisScan | undefined,
@@ -999,15 +1009,8 @@ export function WalletReviewPanel(
     </>
   );
 
-  const related = (row: WalletRow) => ({
-    id: row.key,
-    address: row.address,
-    txid: row.txid,
-    transactionIds:
-      row.kind === 'address' && row.relationshipDirection ? row.contextTransactionIds : undefined,
-  });
-  const relatedCandidates = useMemo(() => filteredRows.map(related), [filteredRows]);
-  const relatedSeeds = (batching ? selectedRows : []).map(related);
+  const relatedCandidates = useMemo(() => filteredRows.map(relatedSelectionEntity), [filteredRows]);
+  const relatedSeeds = (batching ? selectedRows : []).map(relatedSelectionEntity);
   const hasRelatedMatches =
     matchRelatedEntities(relatedCandidates, relatedSeeds, 'address').length > 0 ||
     matchRelatedEntities(relatedCandidates, relatedSeeds, 'transaction').length > 0;

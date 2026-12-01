@@ -460,15 +460,15 @@ export function useGraphProjection({
         <EntityBadges
           tags={tagIndex.get(id) ?? []}
           wallets={
-            activeWorkspace?.wallets.definitions
-              .filter((wallet) => match?.walletIds.includes(wallet.id))
+            workspaceWallets
+              ?.filter((wallet) => match?.walletIds.includes(wallet.id))
               .map((wallet) => wallet.name) ?? []
           }
           related={match?.kind === 'transaction'}
         />
       );
     },
-    [walletMatches, tagIndex, activeWorkspace?.wallets.definitions],
+    [walletMatches, tagIndex, workspaceWallets],
   );
   const selected = selectedId
     ? (graphMetadata.labeledNodes.get(selectedId) ?? recoveryNodesById.get(selectedId))
