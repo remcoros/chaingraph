@@ -228,6 +228,9 @@ function CounterpartyChecklist({
               link.transactionId === editing.transactionId &&
               link.direction === editing.direction &&
               link.walletOutputIds.some((id) => editing.walletOutputIds.includes(id)) &&
+              (link.direction !== 'received' ||
+                !link.outputIds ||
+                link.outputIds.some((id) => editing.walletOutputIds.includes(id))) &&
               !direct.includes(link),
           )
         : [];
@@ -249,8 +252,10 @@ function CounterpartyChecklist({
     if (!name) return;
     try {
       const edit = { id: crypto.randomUUID(), name };
-      saveCounterparty(workspace, edit, editing);
-      onChange((current) => saveCounterparty(current, edit, editing));
+      const association =
+        editing?.kind === 'wallet-transaction' ? { ...editing, outputIds: undefined } : editing;
+      saveCounterparty(workspace, edit, association);
+      onChange((current) => saveCounterparty(current, edit, association));
       onNotice('Counterparty created');
       setQuery('');
       setError('');
@@ -1058,16 +1063,18 @@ function CounterpartyDetail({
   ];
   const addresses = useMemo(() => {
     const result = new Map<string, Set<string>>();
-    const previousOutputs = indexPreviousOutputs({
-      network: workspace.network,
-      transactions: workspace.chainData.transactions,
-    });
+    let previousOutputs: ReturnType<typeof indexPreviousOutputs> | undefined;
     function add(address: string, context: string) {
       const contexts = result.get(address) ?? new Set<string>();
       contexts.add(context);
       result.set(address, contexts);
     }
     function addOutput(id: string, context: string) {
+      if (!previousOutputs)
+        previousOutputs = indexPreviousOutputs({
+          network: workspace.network,
+          transactions: workspace.chainData.transactions,
+        });
       const output = previousOutputs.get(id.slice(4));
       if (output?.status !== 'loaded' && output?.status !== 'attached') return;
       const evidence = walletOutputEvidence(output.output, workspace.network);
@@ -1188,6 +1195,7 @@ function CounterpartyDetail({
                     },
                   }));
                   setMenuOpen(false);
+                  menuTrigger.current?.focus({ preventScroll: true });
                 }}
               >
                 <Bookmark size={14} /> Bookmark

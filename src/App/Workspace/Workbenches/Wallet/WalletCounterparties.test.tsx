@@ -643,6 +643,11 @@ it('toggles multiple senders without closing and preserves existing narrow scope
   const props = contextFixture();
   const friendId = '55555555-5555-4555-8555-555555555555';
   props.workspace = saveCounterparty(props.workspace, { id: friendId, name: 'Public friend' });
+  props.workspace.counterparties!.links = props.workspace.counterparties!.links.map((link) =>
+    link.kind === 'wallet-transaction' && link.direction === 'received'
+      ? { ...link, outputIds: [`out:${TX_FUNDING}:0`] }
+      : link,
+  );
   const before = props.workspace;
   let current = before;
   props.onChange = (update) => {
@@ -791,13 +796,15 @@ it('drops inherited receipt context after exact unlink without copying or deleti
     contextTransactionIds: [TX_FUNDING, TX_SPENDING],
   };
   const { rerender } = render(createElement(WalletCounterpartyContext, props));
-  expect(screen.getByRole('region', { name: 'Counterparties' })).toBeDefined();
+  const context = screen.getByRole('region', { name: 'Counterparties' });
+  expect(within(context).getByRole('link', { name: 'Public shop' })).toBeTruthy();
   const link = props.workspace.counterparties!.links.find(
     (saved) => saved.kind === 'wallet-transaction' && saved.direction === 'received',
   )!;
   const next = removeCounterpartyLink(props.workspace, partyId, link);
   rerender(createElement(WalletCounterpartyContext, { ...props, workspace: next }));
-  expect(screen.queryByRole('region', { name: 'Receipt context' })).toBeNull();
+  const remaining = screen.queryByRole('region', { name: 'Counterparties' });
+  expect(remaining && within(remaining).queryByRole('link', { name: 'Public shop' })).toBeNull();
   expect(walletRowCounterparties(next, props.row)).toEqual([]);
   expect(next.counterparties?.links).toHaveLength(1);
   expect(next.annotations).toEqual(props.workspace.annotations);
@@ -830,6 +837,95 @@ it('shows inherited receipt context without making it removable from the coin ch
     ),
   );
   expect(current.annotations).toBe(workspace.annotations);
+});
+
+it('lets a receipt assign a sender previously linked only to a different coin', () => {
+  const { workspace: original } = fixture();
+  const saved = original.counterparties!.links.find(
+    (link) => link.kind === 'wallet-transaction' && link.direction === 'received',
+  )!;
+  const first = `out:${TX_FUNDING}:0`,
+    second = `out:${TX_FUNDING}:1`;
+  const subject = {
+    kind: 'wallet-transaction' as const,
+    walletId,
+    transactionId: TX_FUNDING,
+    direction: 'received' as const,
+    walletOutputIds: [first, second],
+  };
+  const workspace = assignCounterparty(removeCounterpartyLink(original, partyId, saved), partyId, {
+    ...subject,
+    outputIds: [second],
+  });
+  let current = workspace;
+  render(
+    createElement(CounterpartyPicker, {
+      workspace,
+      subject: { ...subject, walletOutputIds: [first] },
+      onChange: (update) => {
+        current = update(current);
+      },
+      onNotice: vi.fn(),
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Add counterparty' }));
+  const option = screen.getByRole<HTMLButtonElement>('checkbox', { name: 'Public shop' });
+  expect(option.disabled).toBe(false);
+  expect(option.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(option);
+  expect(current.counterparties?.links).toContainEqual(
+    expect.objectContaining({ walletOutputIds: [first], counterpartyId: partyId }),
+  );
+  expect(current.counterparties?.links).toContainEqual(
+    expect.objectContaining({
+      walletOutputIds: [first, second],
+      outputIds: [second],
+      counterpartyId: partyId,
+    }),
+  );
+});
+
+it('creates a sender for the payment without copying another sender’s coin restriction', () => {
+  const { workspace: original } = fixture();
+  const saved = original.counterparties!.links.find(
+    (link) => link.kind === 'wallet-transaction' && link.direction === 'received',
+  )!;
+  const first = `out:${TX_FUNDING}:0`,
+    second = `out:${TX_FUNDING}:1`;
+  const subject = {
+    kind: 'wallet-transaction' as const,
+    walletId,
+    transactionId: TX_FUNDING,
+    direction: 'received' as const,
+    walletOutputIds: [first, second],
+  };
+  const workspace = assignCounterparty(removeCounterpartyLink(original, partyId, saved), partyId, {
+    ...subject,
+    outputIds: [first],
+  });
+  let current = workspace;
+  render(
+    createElement(CounterpartyPicker, {
+      workspace,
+      subject: { kind: 'entity', subjectId: first },
+      onChange: (update) => {
+        current = update(current);
+      },
+      onNotice: vi.fn(),
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Add counterparty' }));
+  fireEvent.click(screen.getByRole('button', { name: /edit senders/i }));
+  const search = screen.getByRole('searchbox', { name: /search counterparties/i });
+  fireEvent.change(search, { target: { value: 'New sender' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  const added = current.counterparties!.definitions.find((item) => item.id !== partyId)!;
+  const link = current.counterparties!.links.find((item) => item.counterpartyId === added.id);
+  expect(link).toMatchObject({ walletOutputIds: [first, second] });
+  expect(link?.kind === 'wallet-transaction' && link.outputIds).toBeUndefined();
+  expect(current.counterparties?.links).toContainEqual(
+    expect.objectContaining({ counterpartyId: partyId, outputIds: [first] }),
+  );
 });
 
 it('uses the shared metadata editors without changing association scopes', () => {
@@ -893,6 +989,10 @@ it('returns keyboard focus from the actions menu and cancelled removal', async (
   expect(screen.queryByRole('menu')).toBeNull();
   expect(document.activeElement).toBe(trigger);
   fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Bookmark' }));
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
   fireEvent.click(screen.getByRole('menuitem', { name: 'Remove counterparty' }));
   fireEvent.click(
     within(screen.getByRole('dialog', { name: 'Remove counterparty' })).getByRole('button', {
@@ -901,7 +1001,7 @@ it('returns keyboard focus from the actions menu and cancelled removal', async (
   );
   expect(screen.queryByRole('dialog')).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(trigger));
-  expect(props.onChange).not.toHaveBeenCalled();
+  expect(props.onChange).toHaveBeenCalledTimes(1);
 });
 
 it('offers explicit graph navigation for an address outside the available wallet records', () => {

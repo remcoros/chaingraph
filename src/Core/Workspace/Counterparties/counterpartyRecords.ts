@@ -112,8 +112,11 @@ export function canonicalCounterpartySubject(
     throw new Error('Receipt anchors must be outputs of the receiving transaction.');
   if (outputIds?.some((id) => !belongsToTransaction(id)))
     throw new Error('Selected payment outputs must belong to the relationship transaction.');
-  if (subject.direction === 'received' && outputIds?.some((id) => !walletOutputIds.includes(id)))
-    throw new Error('A narrowed receipt must use its selected wallet outputs.');
+  if (subject.direction === 'received' && outputIds) {
+    const walletOutputs = new Set(walletOutputIds);
+    if (outputIds.some((id) => !walletOutputs.has(id)))
+      throw new Error('A narrowed receipt must use its selected wallet outputs.');
+  }
   return { ...subject, walletOutputIds, ...(outputIds ? { outputIds } : {}) };
 }
 
@@ -158,6 +161,7 @@ export function validateCounterparties(workspace: {
       throw new Error('Counterparty metadata must reference an existing identity.');
   }
   const keys = new Set<string>();
+  const spendsByTransaction = new Map<string, Set<string>>();
   const links = (workspace.counterparties?.links ?? []).map((original) => {
     const subject = canonicalCounterpartySubject(workspace, original);
     const link = { ...subject, counterpartyId: original.counterpartyId };
@@ -169,20 +173,27 @@ export function validateCounterparties(workspace: {
     if (link.kind !== 'wallet-transaction') return link;
     const transaction = workspace.chainData.transactions[link.transactionId];
     if (!transaction) return link;
-    const inputIds = new Set(
-      transaction.vin.flatMap((input) =>
-        input.txid !== undefined && input.vout !== undefined
-          ? [`out:${input.txid}:${input.vout}`]
-          : [],
-      ),
-    );
-    if (link.direction === 'sent' && link.walletOutputIds.some((id) => !inputIds.has(id)))
-      throw new Error('Payment anchors must be inputs of the spending transaction.');
+    if (link.direction === 'sent') {
+      let inputIds = spendsByTransaction.get(link.transactionId);
+      if (!inputIds) {
+        inputIds = new Set(
+          transaction.vin.flatMap((input) =>
+            input.txid !== undefined && input.vout !== undefined
+              ? [`out:${input.txid}:${input.vout}`]
+              : [],
+          ),
+        );
+        spendsByTransaction.set(link.transactionId, inputIds);
+      }
+      if (link.walletOutputIds.some((id) => !inputIds.has(id)))
+        throw new Error('Payment anchors must be inputs of the spending transaction.');
+    }
     for (const id of [
       ...(link.direction === 'received' ? link.walletOutputIds : []),
       ...(link.outputIds ?? []),
     ]) {
-      if (!transaction.vout.some((output) => output.n === Number(id.slice(69))))
+      const index = Number(id.slice(69));
+      if (transaction.vout[index]?.n !== index)
         throw new Error('Counterparty link references an output outside its transaction.');
     }
     return link;

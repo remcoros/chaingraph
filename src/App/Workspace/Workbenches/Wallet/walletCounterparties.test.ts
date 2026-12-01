@@ -313,6 +313,7 @@ describe('bounded counterparty input resolution', () => {
     });
     await settled(loader);
     expect(apply).toBeDefined();
+    expect(apply!(workspace).chainData.transactions[id(100)]).toBeDefined();
     const removed = { ...workspace, chainData: { ...workspace.chainData, transactions: {} } };
     expect(apply!(removed)).toBe(removed);
     const changed = {
@@ -390,6 +391,7 @@ describe('bounded counterparty input resolution', () => {
     const run = harness(fixture(2), fetch);
     await settled(run.loader);
     expect(run.loader.getSnapshot()).toMatchObject({ failedCount: 2, missingCount: 2 });
+    expect(JSON.stringify(run.loader.getSnapshot())).not.toContain('Synthetic upstream diagnostic');
     expect(run.update).not.toHaveBeenCalled();
     run.configure();
     run.loader.loadMore();
@@ -399,7 +401,6 @@ describe('bounded counterparty input resolution', () => {
     await settled(run.loader);
     expect(fetch).toHaveBeenCalledTimes(4);
     expect(run.loader.getSnapshot()).toMatchObject({ failedCount: 0, missingCount: 0 });
-    expect(JSON.stringify(run.loader.getSnapshot())).not.toContain('Synthetic');
     run.loader.stop();
   });
 

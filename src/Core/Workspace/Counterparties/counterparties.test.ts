@@ -136,7 +136,7 @@ describe('human counterparties and scoped relationships', () => {
     ).toBe(workspace);
   });
 
-  it('preserves concrete receipt links across wallet removal/reimport and honors narrower coin scope', () => {
+  it('deduplicates a concrete receipt link across wallet IDs and honors narrower coin scope', () => {
     const linked = saveCounterparty(
       fixture(),
       { id: partyId, name: 'Exchange A' },
