@@ -112,11 +112,12 @@ transactions. The parents were never drawn on the canvas, and exploring the
 CoinJoin outward is the point of that example, so fetching a parent is left to
 the user's backend.
 
-`node --use-system-ca --import tsx scripts/verify-examples.ts` re-checks the
-examples against a running backend (`CHAINGRAPH_PROXY_URL`, default
+`node --use-system-ca --import tsx scripts/verify-examples.ts` checks a curated
+set of example references against a running backend (`CHAINGRAPH_PROXY_URL`, default
 `http://127.0.0.1:4000`): configured networks, transaction identity and I/O
 counts, Core versus Electrum serialized bytes, referenced funding outputs and,
-for testnet4, bounded address histories and known spends. It loads no
+for testnet4, bounded address histories and known spends. The offline template
+tests separately exercise the bundled snapshot files. The live script loads no
 environment file and prints no endpoints. Histories grow and test networks can
 reset, so verification describes a moment, not a guarantee. A pruned node may
 not serve historical transactions.

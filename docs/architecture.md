@@ -102,8 +102,9 @@ share `workspacePersistence.ts`; there are no files distinguished only by case.
 The facade exposes list/load/save/remove and encrypted file read/export. A
 standalone `parseWorkspace` is the shared full-cycle parser for decrypted saved
 documents, including examples that may use historical formats. It migrates,
-validates through the canonical workspace rules and applies reopening transitions. Save/export reuse
-the same document decoding and validation without interrupting live scans.
+validates the workspace, re-derives wallet addresses and applies reopening
+transitions. Save and export use the workspace structure checks and preserve
+live scans. Full wallet address re-derivation runs when a workspace is reopened.
 File operations and parser use do not initialize browser storage; a denied or
 malformed browser index does not prevent opening or exporting portable files.
 The session still owns unlocked data, password lifetime, undo and save scheduling.
@@ -245,11 +246,13 @@ optional `BITCOIN_NETWORK` in a file must match its name. Shared HTTP settings
 `GET /api/networks` lists configured networks and capabilities without probing.
 `GET /api/status?network=` checks one pair. `POST /api/rpc` requires a `network`
 and rejects unknown or unconfigured ones before routing. `server/rpc-schema.ts`
-is an explicit allowlist of read-only methods and parameter shapes; Core chain
-identity and Electrum genesis are checked per pair. Responses are bounded by
-`MAX_RESPONSE_BYTES`, requests by a 16 KiB body limit, and each transport by
-configured concurrency and queue depth. Host and Origin are validated against
-loopback or `CORS_ALLOW_ORIGINS`. None of this is authentication: the deployment
+is an explicit allowlist of read-only methods and parameter shapes. The proxy
+checks the Core chain label and verifies both genesis reports against the
+configured Bitcoin network before querying Electrum. Responses are bounded by
+`MAX_RESPONSE_BYTES`, requests by a 16 KiB default body limit, and each transport by
+configured concurrency and queue depth. Host can match loopback, the configured
+bind host, or a hostname from `CORS_ALLOW_ORIGINS`. An Origin header must match
+the request origin or one of the configured origins exactly. The deployment
 model is one trusted user. See [deployment.md](deployment.md).
 
 ### Browser build and asset caching
@@ -271,10 +274,12 @@ path, preventing an HTML fallback from inheriting immutable caching.
 
 `CHAINGRAPH_USE_TXOSPENDERINDEX=true` in a network file lets the server pass
 `gettxspendingprevout` (Core 31+) for up to 500 deduplicated outpoints, with
-`mempool_only:false, return_spending_tx:false`, and raises that network's body
-limit to 64 KiB. Discovery advertises the opt-in, not index health. Failures
-pause further attempts for 30 seconds and the browser falls back to bounded
-Electrum history. Nothing is cached server-side. `fetchIndexedSpenders`
+`mempool_only:false, return_spending_tx:false`. Opting in on either network
+raises the shared API body limit to 64 KiB. Discovery advertises the opt-in, not
+index health. An index RPC
+failure or invalid reply pauses further attempts for 30 seconds. Chain checks,
+queue admission and response size limits affect only the current request. The
+browser falls back to bounded Electrum history. `fetchIndexedSpenders`
 validates exact outpoint correspondence and candidate transactions before they
 join the graph; a missing spender is never evidence of an unspent output. See
 [spender-index.md](spender-index.md).
@@ -394,8 +399,9 @@ projections. Lock/switch drops transient state and cancels owned requests.
 ### Request scheduling
 
 `src/Core/ChainData/transactionScheduler.ts` coordinates transaction fetches: 12 physical jobs
-globally, 8 per network, at most 3 per network for background work so explicit
-navigation keeps capacity. Navigation precedes visible input evidence, which
+globally and 8 per network. Visible input and background work share a limit of
+10 globally and 3 per network, leaving capacity for explicit navigation.
+Navigation precedes visible input evidence, which
 precedes refresh and counterparty lookups. The queue holds 128 jobs with the
 last 16 reserved for navigation; each job fans out to at most 64 consumers, each
 receiving a deep copy. Identity includes the session token, network, transaction

@@ -1,6 +1,6 @@
 # Browser test fixtures
 
-`bitcoin.ts` intercepts the two proxy endpoints with Playwright routes. It never launches a backend, loads an environment file or contacts a Bitcoin service; unexpected RPCs return an explicit error.
+`bitcoin.ts` intercepts `/api/networks`, `/api/status?network=...`, and `/api/rpc` with Playwright routes. The fixture runs without a backend, a network configuration file, or a Bitcoin service. Unexpected RPCs return an explicit error.
 
 The account zpub and receive/change addresses are the published [BIP84 test vectors](https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki) (CC0) and contain no private material. Transaction IDs and records are synthetic, shaped like Core verbose responses, and are not represented as real blockchain data.
 

@@ -288,8 +288,8 @@ The address button beside **Show all loaded inputs/outputs** opens the history
 for a valid address carried by the selected input or output. It loads the
 bounded address history and balance when no observation is available, then
 selects the address so its transaction and UTXO tabs are available in the flow
-panel. UTXOs and balance are fetched only when that tab or an explicit refresh
-requires them, and each observation includes its last-checked time.
+panel. The UTXO list loads on demand when you open its tab or refresh it. Each
+observation includes its last-checked time.
 
 When an address is selected, two adjacent icon-and-count toolbar buttons reveal
 outputs and the last five transactions. The output action adds or reveals every

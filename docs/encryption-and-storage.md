@@ -94,9 +94,10 @@ stays dirty and asks for export or reload.
 
 Edits apply synchronously to the session store. Saves are serialized and record
 the revision they encrypted. Lock freezes edits, waits behind earlier saves,
-encrypts any newer revision, then removes the session; failed encryption or
-quota errors leave it open. Undo keeps 15 snapshots; loading or refreshing chain
-data clears them so an undo cannot erase later discoveries.
+encrypts any newer revision, then removes the session. Failed encryption or
+quota errors leave it open. Undo keeps up to 15 snapshots. Accepted chain
+observations carry through both Undo and Redo, so reversing an edit preserves
+later discoveries.
 
 ## Password dialogs
 
