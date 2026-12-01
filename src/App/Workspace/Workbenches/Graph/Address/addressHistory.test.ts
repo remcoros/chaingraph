@@ -87,6 +87,7 @@ describe('address history projection', () => {
 
   it('uses verified wallet history when a direct address observation is absent', () => {
     const target = address(2);
+    const unrelated = address(3);
     const workspace = createWorkspace('Wallet address history', 'mainnet');
     workspace.wallets.definitions = [
       {
@@ -106,12 +107,27 @@ describe('address history projection', () => {
           },
         ],
         scanComplete: false,
+        scannedAt: '2026-10-01T10:00:00.000Z',
       },
     ];
+    const observed = workspace.wallets.definitions[0];
+    workspace.wallets.definitions.push({
+      ...observed,
+      id: crypto.randomUUID(),
+      addresses: [
+        {
+          ...observed.addresses[0],
+          address: unrelated,
+          scripthash: addressToScriptHash(unrelated, 'mainnet'),
+        },
+      ],
+      scannedAt: '2026-10-02T10:00:00.000Z',
+    });
     const result = listAddressHistory(workspace, target)!;
     expect(result.source).toBe('wallet history');
     expect(result.complete).toBe(false);
     expect(result.entries[0]).toMatchObject({ txid: id(4), mempool: true });
+    expect(result.checkedAt).toBe(observed.scannedAt);
   });
 
   it('requests a network check for missing, empty, or loaded-only history', () => {
@@ -160,40 +176,19 @@ describe('address history projection', () => {
   });
 
   it('orders the last five graph transactions with pending and newest heights first', () => {
-    const entries = lastAddressHistoryEntries({
-      address: address(4),
-      entries: [
-        {
-          txid: id(2),
-          height: 0,
-          mempool: true,
-          direction: 'unknown',
-          onGraph: false,
-          hidden: false,
-        },
-        {
-          txid: id(3),
-          height: 12,
-          mempool: false,
-          direction: 'unknown',
-          onGraph: false,
-          hidden: false,
-        },
-        {
-          txid: id(1),
-          height: 10,
-          mempool: false,
-          direction: 'unknown',
-          onGraph: false,
-          hidden: false,
-        },
-      ],
-      knownCount: 3,
-      loadedCount: 0,
-      unloadedCount: 3,
-      complete: true,
-      source: 'address history',
-    });
+    const target = address(4);
+    const workspace = createWorkspace('Address history', 'mainnet');
+    workspace.chainData.addressHistories = {
+      [target]: {
+        history: [
+          { tx_hash: id(3), height: 12 },
+          { tx_hash: id(1), height: 10 },
+          { tx_hash: id(2), height: 0 },
+        ],
+        truncated: false,
+      },
+    };
+    const entries = lastAddressHistoryEntries(listAddressHistory(workspace, target));
     expect(entries.map(({ txid }) => txid)).toEqual([id(2), id(3), id(1)]);
     expect(LAST_ADDRESS_TRANSACTION_LIMIT).toBe(5);
 
@@ -284,7 +279,8 @@ describe('address history projection', () => {
   it('rejects an address from another network or malformed address', () => {
     const workspace = createWorkspace('Address validation', 'mainnet');
     expect(listAddressHistory(workspace, address(3))).toBeDefined();
-    expect(listAddressHistory(workspace, address(3).replace('bc1', 'tb1'))).toBeUndefined();
+    const testnetAddress = bitcoinAddress.toBech32(new Uint8Array(20).fill(3), 0, 'tb');
+    expect(listAddressHistory(workspace, testnetAddress)).toBeUndefined();
     expect(listAddressHistory(workspace, 'not-an-address')).toBeUndefined();
   });
 

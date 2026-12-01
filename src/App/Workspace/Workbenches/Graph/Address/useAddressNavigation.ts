@@ -183,15 +183,19 @@ export function useAddressNavigation({
         activeWorkspaceRef.current?.id !== action.ownerId
       )
         return;
-      recordTransactions(
-        action.ownerId,
-        details.filter((transaction): transaction is Transaction => !!transaction),
-        { promotionIds: [...new Set(last.map((entry) => entry.txid))] },
-      );
-      revealAddressGraphNodes(
-        action.ownerId,
-        last.map((entry) => transactionReference(entry.txid)),
-      );
+      const loaded = details.filter((transaction): transaction is Transaction => !!transaction);
+      const availableIds = new Set(loaded.map((transaction) => transaction.txid));
+      const currentTransactions = getUnlocked(action.ownerId)?.data.chainData.transactions;
+      const visibleIds = last
+        .map((entry) => entry.txid)
+        .filter((id) => currentTransactions?.[id] || availableIds.has(id));
+      if (!recordTransactions(action.ownerId, loaded, { promotionIds: visibleIds })) return;
+      revealAddressGraphNodes(action.ownerId, visibleIds.map(transactionReference));
+      const missing = last.length - visibleIds.length;
+      if (missing)
+        setNotice(
+          `${missing} of ${last.length} transactions could not be opened. Try again when their details are available.`,
+        );
     });
   }
 

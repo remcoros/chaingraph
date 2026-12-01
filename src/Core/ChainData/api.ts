@@ -602,6 +602,7 @@ export async function loadAddress(
   const scope = fetchHints.scope ?? transactionScheduler.standalone;
   scope.beginObservation(fetchHints.observation!);
   const history = await fetchHistory(network, addressToScriptHash(address, network), signal);
+  signal?.throwIfAborted();
   const historyObservation = { source: 'electrum' as const, observedAt: new Date().toISOString() };
   const allIds = [...new Set(history.map((h) => h.tx_hash))];
   const heights = new Map(history.map((h) => [h.tx_hash, h.height]));
@@ -625,6 +626,7 @@ export async function loadAddress(
     TRANSACTION_BATCH_CONCURRENCY,
     async (id) => {
       const transaction = await fetchTransaction(network, id, signal, heights.get(id), fetchHints);
+      signal?.throwIfAborted();
       callbacks.onTransaction?.(transaction);
       onProgress?.({
         done: ++loaded,
@@ -634,6 +636,7 @@ export async function loadAddress(
       return transaction;
     },
   );
+  signal?.throwIfAborted();
   const requested = new Set(ids);
   for (const id of allIds) {
     if (!existing[id] || requested.has(id)) continue;
