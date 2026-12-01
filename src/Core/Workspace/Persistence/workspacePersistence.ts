@@ -76,12 +76,11 @@ export class WorkspacePersistenceImplementation implements WorkspacePersistence 
     password: string,
     hooks: WorkspaceSaveHooks = {},
   ): Promise<SavedWorkspace[]> {
-    // Capture the storage revision before asynchronous encoding, never after another tab publishes.
-    const storage = this.storage();
-    const envelope = await this.encode(workspace, password, hooks.beforeEncrypt);
-    await hooks.beforePublish?.();
-    await storage.publishWorkspace(workspace, envelope);
-    return storage.getSaved();
+    return this.storage().publishWorkspace(workspace, async () => {
+      const envelope = await this.encode(workspace, password, hooks.beforeEncrypt);
+      await hooks.beforePublish?.();
+      return envelope;
+    });
   }
   remove(id: string, precondition?: () => void): Promise<SavedWorkspace[]> {
     return this.storage().remove(id, precondition);
