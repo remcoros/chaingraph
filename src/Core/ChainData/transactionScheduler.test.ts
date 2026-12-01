@@ -238,13 +238,13 @@ describe('bounded transaction scheduler', () => {
 
   it('rejects active and queued requests when its scope is closed directly', async () => {
     const h = harness();
-    const pending = ['active', 'queued'].map((id) =>
+    const pending = ['active-1', 'active-2', 'active-3', 'queued'].map((id) =>
       h.request(id).catch((error: Error) => error.name),
     );
     await tick();
-    expect(h.calls).toHaveLength(2);
+    expect(h.calls).toHaveLength(3);
     h.scope.close();
-    expect(await Promise.all(pending)).toEqual(['AbortError', 'AbortError']);
+    expect(await Promise.all(pending)).toEqual(Array(4).fill('AbortError'));
     expect(h.calls.every((call) => call.signal.aborted)).toBe(true);
     expect(h.scope.jobs.size).toBe(0);
     h.calls.forEach((call) => call.resolve(tx));

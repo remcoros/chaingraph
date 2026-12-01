@@ -1,24 +1,27 @@
 import { z } from 'zod';
 import { sats, type TxOutput, type Network } from '../Bitcoin';
+import { MAX_MONEY_BTC } from '../Bitcoin/amount';
 
 import { rpc } from './api';
 
-const resultSchema = z.object({
-  bestblock: z.string().regex(/^[0-9a-f]{64}$/i),
-  confirmations: z.number().int().min(0).max(0x7fffffff),
-  value: z
-    .number()
-    .min(0)
-    .max(21_000_000)
-    .refine((value) => Number(value.toFixed(8)) === value),
-  scriptPubKey: z.object({
-    hex: z
-      .string()
-      .max(20_000)
-      .regex(/^(?:[0-9a-f]{2})*$/i),
-  }),
-  coinbase: z.boolean(),
-});
+const resultSchema = z
+  .object({
+    bestblock: z.string().regex(/^[0-9a-f]{64}$/i),
+    confirmations: z.number().int().min(0).max(0x7fffffff),
+    value: z
+      .number()
+      .min(0)
+      .max(MAX_MONEY_BTC)
+      .refine((value) => Number(value.toFixed(8)) === value),
+    scriptPubKey: z.object({
+      hex: z
+        .string()
+        .max(20_000)
+        .regex(/^(?:[0-9a-f]{2})*$/i),
+    }),
+    coinbase: z.boolean(),
+  })
+  .refine((value) => !value.coinbase || value.confirmations > 0);
 
 export interface UtxoObservation {
   network: Network;

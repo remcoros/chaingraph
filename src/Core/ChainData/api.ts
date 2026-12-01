@@ -4,12 +4,22 @@ import {
   TRANSACTION_BATCH_CONCURRENCY,
   type TransactionFetchHints,
 } from './transactionScheduler';
-import type { AddressBalanceObservation, AddressUtxoObservation } from './observations';
+import {
+  addressBalanceSats,
+  type AddressBalanceObservation,
+  type AddressUtxoObservation,
+} from './observations';
 import type { Transaction } from './transaction';
 import type { TransactionObservations } from './prevouts';
 import { validateTransactionAddresses } from './transactionValidation';
 import { withHistoryHeight } from './transactionStatus';
-import { type Network, outputScriptHash, addressToScriptHash } from '../Bitcoin';
+import {
+  type Network,
+  MAX_MONEY_SATS,
+  outpointKey,
+  outputScriptHash,
+  addressToScriptHash,
+} from '../Bitcoin';
 
 import { parseVerboseTransaction } from './verboseTransaction';
 export interface BackendStatus {
@@ -22,7 +32,6 @@ export interface HistoryEntry {
   tx_hash: string;
   height: number;
 }
-const MAX_MONEY_SATS = 2_100_000_000_000_000;
 const addressBalanceResponseSchema = z.object({
   confirmed: z.number().int().min(0).max(MAX_MONEY_SATS),
   unconfirmed: z.number().int().min(-MAX_MONEY_SATS).max(MAX_MONEY_SATS),
@@ -186,7 +195,7 @@ export async function backendStatus(
 // A block hash fixes its height. Keep only bounded immutable coordinates in
 // browser memory, never cached active-chain status or backend workspace state.
 const blockHeights = new Map<string, number>();
-type HeaderObservation = { height: number; active: boolean };
+type HeaderObservation = { height: number; active?: boolean };
 type HeaderRequest = {
   controller: AbortController;
   promise: Promise<HeaderObservation | undefined>;
@@ -210,9 +219,8 @@ async function fetchBlockHeight(
   signal.throwIfAborted();
   const key = `${network}:${hash}`;
   const cached = blockHeights.get(key);
-  // A spender block hint requires a fresh active-chain observation even when
-  // its immutable height is known. Other callers retain main's verbose guard.
-  if (!fresh && cached !== undefined) return { height: cached, active: true };
+  // Only callers with fresh Core verbose placement may use the immutable height alone.
+  if (!fresh && cached !== undefined) return { height: cached };
   let requests = headerRequests.get(owner);
   if (!requests) {
     requests = new Map();
@@ -391,15 +399,16 @@ async function fetchTransactionRequest(
       tx.status?.blockhash,
       signal,
       headerOwner,
-      blockhash !== undefined,
+      blockhash !== undefined || !fromCore,
     );
     signal?.throwIfAborted();
     if (header)
       return observed({
         ...tx,
-        status: header.active
-          ? { ...tx.status, kind: 'confirmed', blockHeight: header.height }
-          : { ...tx.status, kind: 'inactive', confirmations: -1, blockHeight: undefined },
+        status:
+          header.active === false
+            ? { ...tx.status, kind: 'inactive', confirmations: -1, blockHeight: undefined }
+            : { ...tx.status, kind: 'confirmed', blockHeight: header.height },
       });
   }
   if (historyHeight !== undefined && !(historyHeight <= 0 && (tx.status?.confirmations ?? 0) > 0)) {
@@ -462,13 +471,19 @@ export async function fetchHistory(
     data.some(
       (x) =>
         !x ||
+        typeof x.tx_hash !== 'string' ||
         !/^[0-9a-f]{64}$/.test(x.tx_hash) ||
         !Number.isInteger(x.height) ||
         x.height < -1 ||
         x.height > 0x7fffffff,
     )
   )
-    throw new Error('Invalid or oversized address history.');
+    throw new RpcError(
+      'Invalid or oversized address history.',
+      undefined,
+      undefined,
+      'invalid-response',
+    );
   return data;
 }
 export async function fetchAddressBalance(
@@ -485,12 +500,15 @@ export async function fetchAddressBalance(
   );
   const parsed = addressBalanceResponseSchema.safeParse(data);
   if (!parsed.success) throw new Error('Invalid address balance response.');
-  return {
+  const observation = {
     network,
     confirmedSats: parsed.data.confirmed,
     unconfirmedSats: parsed.data.unconfirmed,
     checkedAt: new Date().toISOString(),
   };
+  if (addressBalanceSats(observation) === undefined)
+    throw new Error('Invalid address balance response.');
+  return observation;
 }
 export async function fetchAddressUtxos(
   network: Network,
@@ -506,9 +524,17 @@ export async function fetchAddressUtxos(
   );
   const parsed = addressUtxoResponseSchema.safeParse(data);
   if (!parsed.success) throw new Error('Invalid address UTXO response.');
-  return {
+  const byPoint = new Map<string, (typeof parsed.data)[number]>();
+  for (const entry of parsed.data) {
+    const key = outpointKey(entry.tx_hash, entry.tx_pos);
+    const previous = byPoint.get(key);
+    if (previous && (previous.height !== entry.height || previous.value !== entry.value))
+      throw new Error('Invalid address UTXO response.');
+    byPoint.set(key, entry);
+  }
+  const observation = {
     network,
-    utxos: parsed.data.map((entry) => ({
+    utxos: Array.from(byPoint.values(), (entry) => ({
       txid: entry.tx_hash,
       vout: entry.tx_pos,
       valueSats: entry.value,
@@ -516,6 +542,9 @@ export async function fetchAddressUtxos(
     })),
     checkedAt: new Date().toISOString(),
   };
+  if (addressBalanceSats(observation) === undefined)
+    throw new Error('Invalid address UTXO response.');
+  return observation;
 }
 export async function mapLimit<T, R>(
   values: T[],

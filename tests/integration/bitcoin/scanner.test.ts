@@ -6,6 +6,7 @@ import {
   fetchAddressBalance,
   fetchAddressUtxos,
   backendRpcFailureMessage,
+  classifyRpcFailure,
   loadAddress,
   mapLimit,
   MAX_SCAN_TRANSACTIONS,
@@ -16,6 +17,7 @@ import type { Wallet } from '../../../src/Core/Workspace/Wallets/wallets';
 import { createWorkspace } from '../../../src/Core/Workspace/createWorkspace';
 import { parseWorkspace } from '../../../src/Core/Workspace/Persistence';
 import type { Network } from '../../../src/Core/Bitcoin';
+import { MAX_MONEY_SATS } from '../../../src/Core/Bitcoin';
 import type { Transaction } from '../../../src/Core/ChainData';
 
 import { address as bitcoinAddress } from 'bitcoinjs-lib';
@@ -89,6 +91,37 @@ describe('browser-side wallet scanner', () => {
         'Invalid or oversized address history',
       );
     }
+  });
+
+  it('rejects a history row with a non-string transaction ID', async () => {
+    mockRpc(() => [{ tx_hash: [txid(1)], height: 100 }]);
+    const failure = await fetchHistory('mainnet', txid(2)).catch((error: unknown) => error);
+    expect(classifyRpcFailure(failure)).toBe('invalid-response');
+  });
+
+  it('rejects impossible live address balances and UTXO lists before publication', async () => {
+    const target = bitcoinAddress.toBech32(new Uint8Array(20).fill(7), 0, 'bc');
+    mockRpc(() => ({ confirmed: 1, unconfirmed: -2 }));
+    await expect(fetchAddressBalance('mainnet', target)).rejects.toThrow();
+
+    const output = { tx_hash: txid(1), tx_pos: 2, height: 123, value: MAX_MONEY_SATS };
+    for (const second of [
+      { ...output, value: 0 },
+      { ...output, height: 124 },
+      { ...output, tx_pos: 3, value: 1 },
+    ]) {
+      mockRpc(() => [output, second]);
+      await expect(fetchAddressUtxos('mainnet', target)).rejects.toThrow();
+    }
+  });
+
+  it('counts repeated identical Electrum UTXO rows only once', async () => {
+    const target = bitcoinAddress.toBech32(new Uint8Array(20).fill(7), 0, 'bc');
+    const output = { tx_hash: txid(1), tx_pos: 2, height: 123, value: MAX_MONEY_SATS };
+    mockRpc(() => [output, output]);
+    expect((await fetchAddressUtxos('mainnet', target)).utxos).toEqual([
+      { txid: txid(1), vout: 2, height: 123, valueSats: MAX_MONEY_SATS },
+    ]);
   });
 
   it('retains the safe backend history failure message for presentation', async () => {

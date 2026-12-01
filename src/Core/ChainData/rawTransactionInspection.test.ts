@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Transaction as BitcoinTransaction } from 'bitcoinjs-lib';
 import type { Transaction } from './transaction';
+import { classifyRpcFailure } from './api';
 import { decodeRawTransaction, fetchRawInspection } from './rawTransactionInspection';
 
 function fixture(witness = false) {
@@ -101,6 +102,47 @@ it('falls back to Electrum and stops after cancellation', async () => {
   });
   await expect(fetchRawInspection('testnet4', transaction, controller.signal)).rejects.toThrow();
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('uses the saved containing block for raw Core lookups and can recover from a stale block', async () => {
+  const { raw, transaction } = fixture();
+  const blockhash = '33'.repeat(32);
+  transaction.status = { kind: 'confirmed', blockhash, blockHeight: 100 };
+  const signal = new AbortController().signal;
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ result: raw.toHex() }));
+  vi.stubGlobal('fetch', fetch);
+  expect((await fetchRawInspection('testnet4', transaction, signal)).txid).toBe(transaction.txid);
+  expect(JSON.parse(fetch.mock.calls[0][1].body).params).toEqual([
+    transaction.txid,
+    false,
+    blockhash,
+  ]);
+
+  fetch
+    .mockReset()
+    .mockResolvedValueOnce(Response.json({ error: 'Block unavailable' }, { status: 502 }))
+    .mockResolvedValueOnce(Response.json({ result: raw.toHex() }));
+  expect((await fetchRawInspection('testnet4', transaction, signal)).txid).toBe(transaction.txid);
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({
+    target: 'core',
+    params: [transaction.txid, false],
+  });
+});
+
+it('stops raw lookups when the backend rate-limits the Core request', async () => {
+  const { transaction } = fixture();
+  transaction.status = { kind: 'confirmed', blockhash: '33'.repeat(32), blockHeight: 100 };
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(Response.json({ error: 'Rate limited' }, { status: 429 }));
+  vi.stubGlobal('fetch', fetch);
+  const error = await fetchRawInspection(
+    'testnet4',
+    transaction,
+    new AbortController().signal,
+  ).catch((cause: unknown) => cause);
+  expect(classifyRpcFailure(error)).toBe('rate-limited');
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 it('keeps a delayed fallback on its original network while another inspection completes', async () => {
