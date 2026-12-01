@@ -1,5 +1,5 @@
 import { formatBitcoinAmount } from '../src/Core/Formatting';
-import type { Network } from '../src/Core/Bitcoin';
+import type { Network, OutputScriptType } from '../src/Core/Bitcoin';
 
 export interface CuratedExample {
   id: string;
@@ -14,7 +14,8 @@ export interface CuratedExample {
     inputCount: number;
     outputCount: number;
     address?: string;
-    historyCount?: number;
+    eachOutputSats?: number;
+    outputScriptType?: OutputScriptType | 'op-return';
     funding: readonly { txid: string; vout: number }[];
     spending: readonly { txid: string; vin: number }[];
   };
@@ -45,7 +46,6 @@ export const TESTNET4_EXAMPLES: readonly CuratedExample[] = [
       inputCount: 1,
       outputCount: 2,
       address: 'tb1qwdzfjrteqc20r4sf5c59hyhm28ncj9366ch7q5',
-      historyCount: 2,
       funding: [
         { txid: '0ffaf73db54ae2666a19324415fb158993b7b30478237ec56d655cfbed2bf606', vout: 0 },
       ],
@@ -77,7 +77,6 @@ export const TESTNET4_EXAMPLES: readonly CuratedExample[] = [
       inputCount: 2,
       outputCount: 3,
       address: 'tb1qk3endeq6x0xj4pjt4zwag8wf3a629rzqr8jxd7jnmlac902wa5ysqxm9wt',
-      historyCount: 8,
       funding: [
         { txid: '4289097ca8ad4f63484b8e278fba5789ee2decbe453e988934c7f9dfe9537ed8', vout: 0 },
         { txid: '02ae1e8cfba4f63165fa9f9abd8a446f44cb87f69dedea90015658e4861a3359', vout: 0 },
@@ -114,7 +113,6 @@ export const TESTNET4_EXAMPLES: readonly CuratedExample[] = [
       inputCount: 1,
       outputCount: 53,
       address: 'tb1qzsjnew5qcn75e4cqdsc6r9v8fjy5ensancqmv2l2n82p0q5f5tls758l9d',
-      historyCount: 13,
       funding: [
         { txid: '1ad34d66983985c886103e2bb765a5fb3076f7fb344f7732534e89163655e9dc', vout: 0 },
       ],
@@ -125,13 +123,15 @@ export const TESTNET4_EXAMPLES: readonly CuratedExample[] = [
   },
 ];
 
+const EQUAL_OUTPUT_SATS = 5_000_000;
+
 /** Public transaction references, independently verified; pattern names do not attribute wallets. */
 export const MAINNET_EXAMPLES: readonly CuratedExample[] = [
   {
     id: 'five-equal-outputs',
     network: 'mainnet',
     title: 'Compare five equal outputs',
-    description: `Five inputs and five outputs of ${formatBitcoinAmount(5_000_000)}. Explore an equal-output CoinJoin pattern and the limits of common-input ownership heuristics.`,
+    description: `Five inputs and five outputs of ${formatBitcoinAmount(EQUAL_OUTPUT_SATS)}. Explore an equal-output CoinJoin pattern and the limits of common-input ownership heuristics.`,
     txid: '323df21f0b0756f98336437aa3d2fb87e02b59f1946b714a7b09df04d429dec2',
     verifiedAt: '2026-09-08',
     sources: [
@@ -147,6 +147,7 @@ export const MAINNET_EXAMPLES: readonly CuratedExample[] = [
     evidence: {
       inputCount: 5,
       outputCount: 5,
+      eachOutputSats: EQUAL_OUTPUT_SATS,
       funding: [
         {
           txid: '333f45431e47b9543772013ac83a9b33cc58dc3245ccfd48b972107bb8405c13',
@@ -207,6 +208,7 @@ export const MAINNET_EXAMPLES: readonly CuratedExample[] = [
     evidence: {
       inputCount: 1,
       outputCount: 2,
+      outputScriptType: 'op-return',
       funding: [
         {
           txid: '8e40bb1db9029dd648432c56c295788221c1dd97fe1dbee52f767d605fba58c8',
@@ -238,6 +240,7 @@ export const MAINNET_EXAMPLES: readonly CuratedExample[] = [
     evidence: {
       inputCount: 1,
       outputCount: 2,
+      outputScriptType: 'pubkeyhash',
       funding: [
         {
           txid: '09dc22bb36e520e4e1120a1d5659dbb3d07bdc29ee42850b539eddecd4e036e6',
@@ -249,6 +252,11 @@ export const MAINNET_EXAMPLES: readonly CuratedExample[] = [
   },
 ];
 
+const examplesByNetwork: Record<Network, readonly CuratedExample[]> = {
+  mainnet: MAINNET_EXAMPLES,
+  testnet4: TESTNET4_EXAMPLES,
+};
+
 export function examplesForNetwork(network: Network): readonly CuratedExample[] {
-  return network === 'mainnet' ? MAINNET_EXAMPLES : TESTNET4_EXAMPLES;
+  return examplesByNetwork[network];
 }
