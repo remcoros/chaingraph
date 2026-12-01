@@ -46,6 +46,7 @@ export function decodeRawTransaction(raw: unknown): DecodedRawTransaction {
     decoded.outs.length > MAX_INSPECTION_INPUTS_OR_OUTPUTS
   )
     throw new Error('Raw transaction exceeds inspection limits.');
+  if (decoded.toHex() !== hex) throw new Error('Raw transaction has a noncanonical encoding.');
   return {
     hex,
     txid: decoded.getId(),
