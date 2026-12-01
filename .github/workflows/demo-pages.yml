@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: demo-pages
+  group: demo-pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

@@ -38,10 +38,10 @@ For a root-hosted demo, explicitly override the base:
 
 ```sh
 CHAINGRAPH_BASE_PATH=/ npm run build:demo
-npm run check:demo
+CHAINGRAPH_BASE_PATH=/ npm run check:demo
 ```
 
-For another project path, set `CHAINGRAPH_BASE_PATH=/project-name/`. Serve the
+For another project path, set `CHAINGRAPH_BASE_PATH=/project-name/` for the build and check. Serve the
 contents of `dist-demo/` at the matching HTTP(S) path. Vite rewrites bundled
 scripts, styles, fonts, workers and snapshot URLs. Public favicon and BIP329
 links use the same base. The page uses in-app navigation without server routes.
@@ -77,8 +77,9 @@ using GitHub Actions' [`GITHUB_TOKEN` do not trigger another push workflow](http
 
 **Manual deployment:** open **Actions → Deploy demo → Run workflow** and choose
 `main` as the workflow branch to rebuild and deploy its current commit. No tag
-input is needed. Dispatches from other branches or tags are skipped. To roll
-back the demo, revert the relevant change on `main`; the resulting push follows
+input is needed. Dispatches from other branches or tags use separate concurrency
+groups and skip the build. To roll back the demo, revert the relevant change on
+`main`. The resulting push follows
 the same checks.
 
 Both paths check out the exact triggering commit, verify its identity and
