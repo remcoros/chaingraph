@@ -103,7 +103,7 @@ export default function App() {
         </nav>
         <button
           onClick={() => app.setAboutOpen('connection')}
-          aria-label="Connection details"
+          aria-label={`Connection details, ${DEMO_MODE ? 'saved data' : app.connected ? 'connected' : 'offline'}${app.displayNetwork ? `, ${app.displayNetwork}` : ''}`}
           className={`connection connection-action ${app.connected ? 'online' : ''}`}
           title={
             DEMO_MODE
@@ -120,7 +120,11 @@ export default function App() {
                 : 'Offline'}
           </span>
           <span className="connection-network">
-            {DEMO_MODE ? 'Saved data' : (app.displayNetwork ?? 'Offline')}
+            {DEMO_MODE
+              ? 'Saved data'
+              : app.connected
+                ? (app.displayNetwork ?? 'Connected')
+                : 'Offline'}
           </span>
         </button>
         <HelpMenu
@@ -202,6 +206,7 @@ export default function App() {
           networks={app.networks}
           statuses={app.statuses}
           statusError={app.statusError}
+          discoveryError={app.discoveryError}
           onReconnect={() => app.setConnectionCheck((value) => value + 1)}
         />
       )}

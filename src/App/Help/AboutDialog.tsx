@@ -20,6 +20,7 @@ export function AboutDialog({
   onTour,
   status,
   statusError,
+  discoveryError,
   networks,
   statuses = {},
   onReconnect,
@@ -29,6 +30,7 @@ export function AboutDialog({
   onTour?: () => void;
   status?: BackendStatus;
   statusError?: string;
+  discoveryError?: string;
   networks?: Network[];
   statuses?: Partial<Record<Network, BackendStatus>>;
   onReconnect: () => void;
@@ -172,7 +174,7 @@ export function AboutDialog({
               <dd>{status?.network ?? 'Unknown'}</dd>
             </div>
             <div>
-              <dt>Reported height</dt>
+              <dt>{discoveryError ? 'Last reported height' : 'Reported height'}</dt>
               <dd>{status?.height?.toLocaleString() ?? 'Unavailable'}</dd>
             </div>
           </dl>
@@ -186,9 +188,10 @@ export function AboutDialog({
                 <div key={network} className="network-connection-row" data-network={network}>
                   <strong>{network}</strong>
                   <span>
+                    {discoveryError && statuses[network] && 'Last reported · '}
                     {statuses[network]?.connected
                       ? `Connected · ${statuses[network]?.height?.toLocaleString() ?? 'height unavailable'}`
-                      : statuses[network]
+                      : statuses[network] || discoveryError
                         ? 'Unavailable'
                         : 'Checking connection…'}
                   </span>

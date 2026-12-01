@@ -61,8 +61,12 @@ export function useBackendNetworks(refreshToken: number) {
           for (const network of available) pollNetwork(network);
         })
         .catch(() => {
-          if (!lifetime.signal.aborted)
-            setDiscoveryError('Cannot discover supported networks. Check the backend connection.');
+          if (lifetime.signal.aborted) return;
+          supported.clear();
+          for (const controller of pending.values()) controller.abort();
+          pending.clear();
+          setStatuses({});
+          setDiscoveryError('Cannot discover supported networks. Check the backend connection.');
         });
       discovering = false;
     };
