@@ -111,19 +111,6 @@
 .wallet-flow-entries .responsive-identifier-short {
   display: none;
 }
-.wallet-flow-entries .responsive-identifier-leading {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.wallet-flow-entries .responsive-identifier-separator {
-  flex-shrink: 0;
-  margin-right: 0.5ch;
-}
-.wallet-flow-entries .responsive-identifier-trailing,
-.wallet-flow-entries .responsive-identifier-output-index {
-  flex-shrink: 0;
-}
 .wallet-flow-tags {
   display: flex;
   flex-wrap: wrap;

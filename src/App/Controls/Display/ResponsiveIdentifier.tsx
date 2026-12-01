@@ -28,7 +28,6 @@ export function ResponsiveIdentifier({
       {preferFull && (
         <span className="responsive-identifier-full">
           <span className="responsive-identifier-leading">{flexible.leading}</span>
-          {flexible.leading && <span className="responsive-identifier-separator">...</span>}
           <span className="responsive-identifier-trailing">{flexible.trailing}</span>
           {flexible.outputIndex !== undefined && (
             <span className="responsive-identifier-output-index">:{flexible.outputIndex}</span>

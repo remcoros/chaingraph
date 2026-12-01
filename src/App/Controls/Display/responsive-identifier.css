@@ -1,6 +1,16 @@
 .responsive-identifier-full {
   display: none;
 }
+.responsive-identifier-leading {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.responsive-identifier-trailing,
+.responsive-identifier-output-index {
+  flex-shrink: 0;
+}
 
 @media (min-width: 1450px) {
   .responsive-identifier-prefer-full {
@@ -17,21 +27,5 @@
     display: inline-flex;
     min-width: 0;
     max-width: 100%;
-  }
-
-  .responsive-identifier-leading {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-  }
-
-  .responsive-identifier-separator {
-    flex-shrink: 0;
-    margin-right: 0.5ch;
-  }
-
-  .responsive-identifier-trailing,
-  .responsive-identifier-output-index {
-    flex-shrink: 0;
   }
 }

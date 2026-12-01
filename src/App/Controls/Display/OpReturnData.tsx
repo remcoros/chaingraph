@@ -10,7 +10,9 @@ export function OpReturnData({ hex }: { hex?: string }) {
   const preview = data.preview.replace(/^OP_RETURN(?:\s+|$)/, '') || '(empty data)';
   return (
     <details className="op-return-data">
-      <summary title={data.display || 'OP_RETURN with no data'}>{preview}</summary>
+      <summary dir="auto" title={data.display || 'OP_RETURN with no data'}>
+        {preview}
+      </summary>
       <div className="op-return-body">
         <div className="op-return-heading">
           <small className="muted">
@@ -20,6 +22,9 @@ export function OpReturnData({ hex }: { hex?: string }) {
           </small>
           {data.display && data.format !== 'unavailable' && (
             <CopyButton value={data.display} label="Copy OP_RETURN data" />
+          )}
+          {data.format === 'text' && data.warning && (
+            <CopyButton value={data.hex} label="Copy OP_RETURN data as hex" />
           )}
         </div>
         <pre tabIndex={0}>{data.display || '(empty data)'}</pre>

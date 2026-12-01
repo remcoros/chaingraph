@@ -57,6 +57,9 @@
   padding: 6px 8px;
   min-height: 32px;
 }
+.anchored-popover .anchored-popover-body select {
+  padding-right: 30px;
+}
 .anchored-popover-body .switch-label,
 .anchored-popover-body .checkbox-label {
   flex-direction: row;
@@ -71,5 +74,12 @@
   .anchored-popover-body input[type='search'],
   .anchored-popover-body button {
     min-height: 38px;
+  }
+}
+@media (any-pointer: coarse) {
+  .anchored-popover
+    .anchored-popover-body
+    input:is([type='text'], [type='number'], [type='search']) {
+    font-size: 16px;
   }
 }

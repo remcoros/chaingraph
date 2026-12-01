@@ -29,6 +29,8 @@
   padding: 2px;
 }
 .op-return-body pre {
+  max-block-size: min(16rem, 50dvh);
+  overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;
