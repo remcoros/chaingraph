@@ -14,6 +14,7 @@ export function carryObservationContext(
   snapshot: Workspace,
   before: Workspace,
   after: Workspace,
+  historicalTransactions = snapshot.chainData.transactions,
 ): Workspace {
   if (
     before.view.inputContext === after.view.inputContext &&
@@ -21,6 +22,8 @@ export function carryObservationContext(
   )
     return snapshot;
 
+  const keepsHistoricalContext = (id: string) =>
+    !before.chainData.transactions[id] && !!historicalTransactions[id];
   let scopes = snapshot.view.inputContext;
   const scopedIds = new Set([
     ...Object.keys(before.view.inputContext ?? {}),
@@ -31,6 +34,7 @@ export function carryObservationContext(
       next = after.view.inputContext?.[id];
     if (
       sameScope(previous, next) ||
+      keepsHistoricalContext(id) ||
       !snapshot.chainData.transactions[id] ||
       sameScope(scopes?.[id], next)
     )
@@ -55,20 +59,23 @@ export function carryObservationContext(
       provenance.delete(id);
     }
   for (const id of next)
-    if (!previous.has(id) && !original.has(id) && snapshot.chainData.transactions[id]) {
+    if (
+      !previous.has(id) &&
+      !original.has(id) &&
+      !keepsHistoricalContext(id) &&
+      snapshot.chainData.transactions[id]
+    ) {
       provenance ??= new Set(original);
       provenance.add(id);
     }
   if (scopes === snapshot.view.inputContext && !provenance) return snapshot;
+  let contextTransactionIds = snapshot.chainData.contextTransactionIds;
+  if (provenance) contextTransactionIds = provenance.size ? [...provenance] : undefined;
   return {
     ...snapshot,
     chainData: {
       ...snapshot.chainData,
-      contextTransactionIds: provenance
-        ? provenance.size
-          ? [...provenance]
-          : undefined
-        : snapshot.chainData.contextTransactionIds,
+      contextTransactionIds,
     },
     view: {
       ...snapshot.view,

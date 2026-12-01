@@ -97,4 +97,65 @@ describe('captured workspace operations', () => {
     current.undo();
     expect(store.getUnlocked(workspace.id)!.data.name).toBe(workspace.name);
   });
+
+  it('discards an unlock result if its signal aborts before the session is installed', async () => {
+    const workspace = createWorkspace('Public unlock fixture', 'mainnet');
+    const entry = { id: workspace.id, publicName: workspace.name, savedAt: workspace.createdAt };
+    let finish!: (data: typeof workspace) => void;
+    const load = vi.fn(
+      () =>
+        new Promise<typeof workspace>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const store = new WorkspaceStore({
+      initialError: '',
+      list: () => [entry],
+      assertCurrent: () => {},
+      save: vi.fn(),
+      load,
+      remove: vi.fn(),
+      readFile: vi.fn(),
+      exportFile: vi.fn(),
+    });
+    const controller = new AbortController();
+    const unlocking = store.unlock(entry, 'public test password', controller.signal);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    finish(workspace);
+    controller.abort();
+    await expect(unlocking).rejects.toMatchObject({ name: 'AbortError' });
+    expect(store.getSnapshot().activeId).toBeUndefined();
+    expect(store.getUnlocked(workspace.id)).toBeUndefined();
+  });
+
+  it('shares the active lock with a subscriber and ignores a new gesture pause during lock', async () => {
+    const save = vi.fn(async () => []);
+    const store = new WorkspaceStore({
+      initialError: '',
+      list: () => [],
+      assertCurrent: () => {},
+      save,
+      load: vi.fn(),
+      remove: vi.fn(),
+      readFile: vi.fn(),
+      exportFile: vi.fn(),
+    });
+    const workspace = createWorkspace('Public lock ownership fixture', 'mainnet');
+    store.open(workspace, 'public test password');
+    let joined: Promise<void> | undefined;
+    let notified = false;
+    store.subscribe(() => {
+      const session = store.getUnlocked(workspace.id);
+      if (!session?.locking || notified) return;
+      notified = true;
+      joined = session.lock();
+      session.pauseAutosave(true);
+    });
+    const locking = store.getUnlocked(workspace.id)!.lock();
+    expect(joined).toBe(locking);
+    expect(store.getUnlocked(workspace.id)!.autosavePaused).toBe(false);
+    await locking;
+    expect(save).toHaveBeenCalledOnce();
+    expect(store.getUnlocked(workspace.id)).toBeUndefined();
+  });
 });

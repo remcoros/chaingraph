@@ -33,19 +33,21 @@ export function carryAcceptedObservations(
   )
     return snapshot;
   let transactions = snapshot.chainData.transactions;
-  for (const id of new Set([
-    ...Object.keys(before.chainData.transactions),
-    ...Object.keys(after.chainData.transactions),
-  ])) {
-    const previous = before.chainData.transactions[id],
-      next = after.chainData.transactions[id];
-    if (previous === next) continue;
-    // If Undo removes a user-added transaction, a refresh must not resurrect it.
-    if (!transactions[id] && previous) continue;
-    if (transactions === snapshot.chainData.transactions) transactions = { ...transactions };
-    if (next)
-      transactions[id] = mergeTransactionObservations(transactions[id], next, after.network);
-    else delete transactions[id];
+  if (before.chainData.transactions !== after.chainData.transactions) {
+    for (const id of new Set([
+      ...Object.keys(before.chainData.transactions),
+      ...Object.keys(after.chainData.transactions),
+    ])) {
+      const previous = before.chainData.transactions[id],
+        next = after.chainData.transactions[id];
+      if (previous === next) continue;
+      // If Undo removes a user-added transaction, a refresh must not resurrect it.
+      if (!transactions[id] && previous) continue;
+      if (transactions === snapshot.chainData.transactions) transactions = { ...transactions };
+      if (next)
+        transactions[id] = mergeTransactionObservations(transactions[id], next, after.network);
+      else delete transactions[id];
+    }
   }
   const chainData = {
     ...snapshot.chainData,
@@ -66,23 +68,26 @@ export function carryAcceptedObservations(
       after.chainData.addressUtxos,
     ),
   };
-  const latest = new Map(after.wallets.definitions.map((wallet) => [wallet.id, wallet]));
-  const previous = new Map(before.wallets.definitions.map((wallet) => [wallet.id, wallet]));
-  let changedWallet = false;
-  const updatedDefinitions = snapshot.wallets.definitions.map((wallet) => {
-    const next = latest.get(wallet.id),
-      old = previous.get(wallet.id);
-    if (
-      !next ||
-      next.key !== wallet.key ||
-      next.scriptType !== wallet.scriptType ||
-      next.addresses === old?.addresses
-    )
-      return wallet;
-    changedWallet = true;
-    return { ...wallet, addresses: next.addresses };
-  });
-  const definitions = changedWallet ? updatedDefinitions : snapshot.wallets.definitions;
+  let definitions = snapshot.wallets.definitions;
+  if (before.wallets.definitions !== after.wallets.definitions) {
+    const latest = new Map(after.wallets.definitions.map((wallet) => [wallet.id, wallet]));
+    const previous = new Map(before.wallets.definitions.map((wallet) => [wallet.id, wallet]));
+    let changedWallet = false;
+    const updated = definitions.map((wallet) => {
+      const next = latest.get(wallet.id),
+        old = previous.get(wallet.id);
+      if (
+        !next ||
+        next.key !== wallet.key ||
+        next.scriptType !== wallet.scriptType ||
+        next.addresses === old?.addresses
+      )
+        return wallet;
+      changedWallet = true;
+      return { ...wallet, addresses: next.addresses };
+    });
+    if (changedWallet) definitions = updated;
+  }
   return invalidateFindings(snapshot, {
     ...snapshot,
     chainData,
