@@ -2,6 +2,7 @@ import { formatBitcoinAmount } from '../../Formatting';
 import { describe, expect, it } from 'vitest';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { address as bitcoinAddress } from 'bitcoinjs-lib';
 import { analysisTools } from './analysis';
 import { outpointReference } from '../entityReferences';
 import type { Wallet } from '../Wallets/wallets';
@@ -257,7 +258,8 @@ describe('scoped analysis and honest evidence', () => {
         })),
       ],
     );
-    const w = workspace(fanout, consolidation, fakeFanout);
+    const coinbase = { ...fanout, txid: id(13), vin: [{ coinbase: '0101' }] };
+    const w = workspace(fanout, consolidation, fakeFanout, coinbase);
     expect(
       tool('transaction-shapes')
         .run(w)
@@ -337,5 +339,21 @@ describe('scoped analysis and honest evidence', () => {
     expect(overlap.id).toBe(result.id);
     expect(overlap.reviewRule).toBeUndefined();
     expect(overlap.title).toContain('overlapping coverage');
+  });
+  it('keeps distinct-wallet input review when only the outputs overlap imported wallets', () => {
+    const shared = bitcoinAddress.toBech32(new Uint8Array(20).fill(0x33), 0, 'bc');
+    const tx = transaction(10, [1, 2], [output(0, 0.1, shared)]);
+    tx.vin[0].prevout = output(0, 1, addrA);
+    tx.vin[1].prevout = output(0, 1, addrB);
+    const w = workspace(tx);
+    w.wallets.definitions = [
+      wallet(1, addrA),
+      wallet(2, addrB),
+      wallet(3, shared),
+      wallet(4, shared),
+    ];
+    const result = tool('wallet-intersections').run(w, [tx.txid])[0];
+    expect(result.reviewRule).toBe('distinct-wallet-inputs');
+    expect(result.nodeIds).toContain(outpointReference(tx.txid, 0));
   });
 });

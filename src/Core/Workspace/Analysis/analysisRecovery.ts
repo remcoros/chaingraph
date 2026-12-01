@@ -192,8 +192,12 @@ export async function recoverAnalysisData(
         network: snapshot().network,
         transactions: snapshot().chainData.transactions,
       });
-      for (const input of merged.vin) {
-        if (!input.prevout) continue;
+      for (const [indexInTransaction, input] of merged.vin.entries()) {
+        if (
+          !input.prevout ||
+          JSON.stringify(input.prevout) === JSON.stringify(before.vin[indexInTransaction].prevout)
+        )
+          continue;
         const known = resolvePreviousOutput(
           { network: workspace.network, transactions: workspace.chainData.transactions },
           input,
@@ -228,9 +232,7 @@ export async function recoverAnalysisData(
     const spendingIds = [
       ...new Set(
         analysisDataGaps(snapshot(), txids, scripts)
-          .filter(
-            (gap) => gap.recoverable && !consideredSpends.has(gap.txid) && !requested.has(gap.txid),
-          )
+          .filter((gap) => gap.recoverable && !consideredSpends.has(gap.txid))
           .map((gap) => gap.txid),
       ),
     ].slice(0, limits.spendingTransactions);

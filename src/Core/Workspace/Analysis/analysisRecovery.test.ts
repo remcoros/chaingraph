@@ -63,7 +63,7 @@ describe('bounded Analysis missing-data recovery', () => {
       expect(result.workspace).toBe(w);
     }
   });
-  it('refreshes the spending transaction at verbosity 2 through the adapter before considering parents', async () => {
+  it('uses attached previous outputs before fetching their creating transactions', async () => {
     const w = workspace(spend());
     const incoming = spend();
     incoming.vin[0].prevout = output;
@@ -162,6 +162,21 @@ describe('bounded Analysis missing-data recovery', () => {
     expect(fees(conflict)[0].title).toContain('conflicting');
     expect(fees(conflict)[0].kind).toBe('incomplete');
   });
+  it('resolves an independent input without replacing an existing conflicting prevout', async () => {
+    const tx = spend(10, [1, 2]);
+    tx.vin[0].prevout = output;
+    const w = workspace(tx, { ...parent(), vout: [{ ...output, value: 2 }] });
+    const fetch = vi.fn(async (_network, txid: string) =>
+      txid === id(10) ? structuredClone(tx) : parent(2),
+    );
+    const result = await recoverAnalysisData(w, [id(10)], fetch, new AbortController().signal);
+    const inputs = result.workspace.chainData.transactions[id(10)].vin;
+    expect(inputs[0].prevout).toEqual(tx.vin[0].prevout);
+    expect(inputs[1].prevout?.value).toBe(1);
+    expect(result.resolved).toBe(1);
+    expect(result.remaining).toBe(1);
+    expect(result.conflicts).toBe(1);
+  });
   it('fills missing script details from attachments even when the parent is loaded', async () => {
     const incomplete = {
       ...parent(),
@@ -200,7 +215,20 @@ describe('bounded Analysis missing-data recovery', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(w.chainData.transactions[id(10)].vin[0].prevout).toBeUndefined();
   });
-  it('caps concurrency and total unique transaction lookups without deep traversal', async () => {
+  it('stops at the missing input’s creating transaction with budget to spare', async () => {
+    const w = workspace(spend());
+    const creator = { ...parent(), vin: [{ txid: id(99), vout: 0 }] };
+    const fetch = vi.fn(async (_network, txid: string) => {
+      if (txid === id(10)) return spend();
+      if (txid === creator.txid) return creator;
+      throw new Error('Unexpected ancestry lookup');
+    });
+    const result = await recoverAnalysisData(w, [id(10)], fetch, new AbortController().signal);
+    expect(result.resolved).toBe(1);
+    expect(result.budgetReached).toBe(false);
+    expect(fetch.mock.calls.map((call) => call[1])).toEqual([id(10), creator.txid]);
+  });
+  it('caps concurrency and total unique transaction lookups', async () => {
     const w = workspace(...Array.from({ length: 12 }, (_, i) => spend(i + 100, [i + 1, i + 20])));
     let active = 0,
       max = 0;
@@ -348,4 +376,31 @@ it('uses remaining automatic capacity for more spends when verbosity 2 resolves 
   expect(result.resolved).toBe(6);
   expect(fetch).toHaveBeenCalledTimes(6);
   expect(Object.keys(result.workspace.chainData.transactions)).toHaveLength(6);
+});
+
+it('uses a cached automatic parent fetch again as spending input evidence', async () => {
+  const later = spend(14, [99]);
+  later.vout[0].scriptPubKey = {};
+  const source = spend(10, [14]);
+  const w = workspace(source, spend(11, [1]), spend(12, [2]), spend(13, [3]), later);
+  const fetch = vi.fn(async (_network, txid: string) => {
+    const existing = w.chainData.transactions[txid];
+    if (existing === source) return source;
+    return {
+      ...existing,
+      vin: existing.vin.map((input) => ({ ...input, prevout: output })),
+      vout: [{ ...existing.vout[0], scriptPubKey: output.scriptPubKey }],
+    };
+  });
+  const result = await recoverAnalysisData(
+    w,
+    Object.keys(w.chainData.transactions),
+    fetch,
+    new AbortController().signal,
+    true,
+    'automatic',
+  );
+  expect(result.workspace.chainData.transactions[later.txid].vin[0].prevout?.value).toBe(1);
+  expect(result.remaining).toBe(0);
+  expect(fetch.mock.calls.filter(([, txid]) => txid === later.txid)).toHaveLength(1);
 });

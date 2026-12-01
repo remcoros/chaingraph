@@ -85,6 +85,7 @@ export const walletTool = defineTool({
       const wallets = new Set(candidates.flatMap((record) => [...record.ids]));
       if (wallets.size < 2) continue;
       const overlap = candidates.some((record) => record.ids.size > 1);
+      const inputOverlap = inputs.some((record) => record.ids.size > 1);
       if (overlap) overlapping++;
       const inputWallets = new Set(inputs.flatMap((record) => [...record.ids]));
       const outputWallets = new Set(outputs.flatMap((record) => [...record.ids]));
@@ -110,7 +111,7 @@ export const walletTool = defineTool({
           ],
           [transactionReference(tx.txid)],
           [tx.txid],
-          !overlap && inputWallets.size > 1 ? 'distinct-wallet-inputs' : undefined,
+          !inputOverlap && inputWallets.size > 1 ? 'distinct-wallet-inputs' : undefined,
           {
             summary: overlap
               ? 'Some of the same addresses or scripts are included in more than one imported wallet. These records may describe the same coins.'

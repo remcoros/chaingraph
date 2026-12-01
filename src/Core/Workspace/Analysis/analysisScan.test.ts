@@ -227,8 +227,13 @@ describe('contextual scan scope', () => {
   it('uses verified wallet history and ignores unloaded transactions', () => {
     const workspace = fixture();
     const imported = wallet();
-    imported.addresses[0].history = [{ tx_hash: id(99), height: 1 }];
-    expect(analysisScanScope(workspace, undefined, imported).txids).toEqual([1, 2, 3, 4].map(id));
+    const historyOnly = tx(5);
+    historyOnly.vout[0].scriptPubKey = { hex: '51' };
+    workspace.chainData.transactions[id(5)] = historyOnly;
+    imported.addresses[0].history = [5, 99].map((n) => ({ tx_hash: id(n), height: 1 }));
+    expect(analysisScanScope(workspace, undefined, imported).txids).toEqual(
+      [1, 2, 3, 4, 5].map(id),
+    );
     workspace.network = 'testnet4';
     expect(analysisScanScope(workspace, undefined, imported).txids).toEqual([]);
   });
@@ -313,6 +318,7 @@ describe('scan-all registry orchestration', () => {
       mergeScanFindings([changed], scan).find((finding) => finding.id === existing.id)?.excluded,
     ).toBeUndefined();
     for (const changed of [
+      { ...existing, stale: true },
       { ...existing, kind: 'incomplete' as const },
       { ...existing, reviewRule: 'fee-threshold' as const },
       { ...existing, description: 'Earlier, incomplete evidence' },

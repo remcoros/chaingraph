@@ -296,6 +296,7 @@ export function mergeScanFindings(
         (item) => item.id === finding.id && item.algorithm === finding.algorithm,
       );
       return old &&
+        !old.stale &&
         old.kind === finding.kind &&
         old.reviewRule === finding.reviewRule &&
         old.title === finding.title &&
