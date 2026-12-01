@@ -1,7 +1,5 @@
-import { chromium, expect } from '@playwright/test';
-import { existsSync, readdirSync } from 'node:fs';
+import { chromium, expect, type BrowserContext } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { createWorkspacePersistence } from '../src/Core/Workspace/Persistence';
 import { createWorkspace } from '../src/Core/Workspace/createWorkspace';
@@ -27,28 +25,24 @@ const fixture = JSON.stringify([
     envelope: JSON.parse(exportedFixture.contents) as unknown,
   },
 ]);
-const cache = path.join(os.homedir(), '.cache/ms-playwright');
-const executablePath =
-  process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ??
-  (existsSync(cache)
-    ? readdirSync(cache)
-        .filter((name) => /^chromium-\d+$/.test(name))
-        .sort()
-        .reverse()
-        .map((name) => path.join(cache, name, 'chrome-linux64/chrome'))
-        .find(existsSync)
-    : undefined);
 const browser = await chromium.launch({
-  executablePath,
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   headless: true,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 const deadline = setTimeout(() => void browser.close(), 90000);
 let step = 'browser context';
+let context: BrowserContext | undefined;
+let tracing = false;
 try {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const smokeOrigin = new URL(base).origin;
+  context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    serviceWorkers: 'block',
+  });
   context.setDefaultTimeout(20000);
   await context.tracing.start({ screenshots: false, snapshots: true, sources: false });
+  tracing = true;
   const page = await context.newPage();
   const errors: string[] = [];
   const workerUrls: string[] = [];
@@ -61,9 +55,9 @@ try {
   // Block every API request from reaching an upstream. HTTP checks run separately.
   await context.route('**/api/**', (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/api/networks')
+    if (url.origin === smokeOrigin && url.pathname === '/api/networks')
       return route.fulfill({ json: { networks: ['mainnet', 'testnet4'] } });
-    if (url.pathname === '/api/status')
+    if (url.origin === smokeOrigin && url.pathname === '/api/status')
       return route.fulfill({
         json: { network: url.searchParams.get('network'), connected: false },
       });
@@ -102,121 +96,133 @@ try {
     workerUrls.filter((url) => {
       const parsed = new URL(url);
       return (
-        parsed.origin === new URL(base).origin &&
+        parsed.origin === smokeOrigin &&
         /\/assets\/workspaceCodec\.worker-[^/]+\.js$/.test(parsed.pathname)
       );
     }).length;
-  try {
-    step = 'built application startup';
-    await page.goto(base);
-    await page.locator('.saved-row').filter({ hasText: workspaceName }).click();
-    const initialUnlock = page.getByRole('dialog', { name: 'Unlock workspace' });
-    await initialUnlock.getByLabel('Password', { exact: true }).fill(password);
-    await initialUnlock.getByRole('button', { name: 'Unlock workspace', exact: true }).click();
-    await expect(page.getByRole('navigation', { name: 'Open workspaces' })).toContainText(
-      workspaceName,
-    );
-    step = 'encrypted browser save';
-    const beforeSave = encryptionWorkers();
-    await page.getByRole('button', { name: 'Workspace menu', exact: true }).click();
-    await page.getByRole('button', { name: 'Workspace details', exact: true }).click();
-    const details = page.getByRole('dialog', { name: 'Workspace details' });
-    await details.getByLabel('Workspace description', { exact: true }).fill(description);
-    await details.getByRole('button', { name: 'Done', exact: true }).click();
-    await expect
-      .poll(
-        async () => {
-          const raw = await page.evaluate((key) => localStorage.getItem(key)!, storageKey);
-          const saved = await persistence.readFile(
-            new Blob([JSON.stringify(JSON.parse(raw)[0].envelope)]),
-            password,
-          );
-          return (saved as { description?: string }).description;
-        },
-        {
-          timeout: 20000,
-        },
-      )
-      .toBe(description);
-    const stored = await page.evaluate((key) => localStorage.getItem(key)!, storageKey);
-    expect(stored).not.toContain(description);
-    expect(stored).not.toContain(password);
-    const entries = JSON.parse(stored);
-    expect(entries).toHaveLength(1);
-    expect(entries[0].publicName).toBe(workspaceName);
-    expect(
-      await persistence.readFile(new Blob([JSON.stringify(entries[0].envelope)]), password),
-    ).toMatchObject({
-      name: workspaceName,
-      network: 'mainnet',
-      description,
-    });
-    expect(encryptionWorkers(), 'save executes the bundled encryption worker').toBeGreaterThan(
-      beforeSave,
-    );
-
-    step = 'WebGL initialization';
-    const canvas = page.locator('.graph-stage canvas');
-    await expect(canvas).toBeVisible();
-    expect(
-      await canvas.evaluate((element) => {
-        const canvas = element as HTMLCanvasElement;
-        return (
-          canvas.getAttribute('data-smoke-webgl') === 'ready' &&
-          canvas.width > 0 &&
-          canvas.height > 0
+  step = 'built application startup';
+  await page.goto(base);
+  await page.locator('.saved-row').filter({ hasText: workspaceName }).click();
+  const initialUnlock = page.getByRole('dialog', { name: 'Unlock workspace' });
+  await initialUnlock.getByLabel('Password', { exact: true }).fill(password);
+  await initialUnlock.getByRole('button', { name: 'Unlock workspace', exact: true }).click();
+  await expect(page.getByRole('navigation', { name: 'Open workspaces' })).toContainText(
+    workspaceName,
+  );
+  step = 'encrypted browser save';
+  const beforeSave = encryptionWorkers();
+  await page.getByRole('button', { name: 'Workspace menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Workspace details', exact: true }).click();
+  const details = page.getByRole('dialog', { name: 'Workspace details' });
+  await details.getByLabel('Workspace description', { exact: true }).fill(description);
+  await details.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect
+    .poll(
+      async () => {
+        const raw = await page.evaluate((key) => localStorage.getItem(key)!, storageKey);
+        const saved = await persistence.readFile(
+          new Blob([JSON.stringify(JSON.parse(raw)[0].envelope)]),
+          password,
         );
-      }),
-      'a live WebGL2 context backs the canvas',
-    ).toBe(true);
+        return (saved as { description?: string }).description;
+      },
+      {
+        timeout: 20000,
+      },
+    )
+    .toBe(description);
+  const stored = await page.evaluate((key) => localStorage.getItem(key)!, storageKey);
+  expect(stored).not.toContain(description);
+  expect(stored).not.toContain(password);
+  const entries = JSON.parse(stored);
+  expect(entries).toHaveLength(1);
+  expect(entries[0].publicName).toBe(workspaceName);
+  expect(
+    await persistence.readFile(new Blob([JSON.stringify(entries[0].envelope)]), password),
+  ).toMatchObject({
+    name: workspaceName,
+    network: 'mainnet',
+    description,
+  });
+  expect(encryptionWorkers(), 'save executes the bundled encryption worker').toBeGreaterThan(
+    beforeSave,
+  );
 
-    step = 'reload and worker unlock';
-    await page.reload();
-    const workerCount = encryptionWorkers();
-    await page.locator('.saved-row').filter({ hasText: workspaceName }).click();
-    const unlock = page.getByRole('dialog', { name: 'Unlock workspace' });
-    await unlock.getByLabel('Password', { exact: true }).fill(password);
-    await unlock.getByRole('button', { name: 'Unlock workspace', exact: true }).click();
-    await expect(page.getByRole('navigation', { name: 'Open workspaces' })).toContainText(
-      workspaceName,
-    );
-    expect(encryptionWorkers(), 'unlock executes a fresh bundled worker').toBeGreaterThan(
-      workerCount,
-    );
+  step = 'WebGL initialization';
+  const canvas = page.locator('.graph-stage canvas');
+  await expect(canvas).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        canvas.evaluate((element) => {
+          const canvas = element as HTMLCanvasElement;
+          return (
+            canvas.getAttribute('data-smoke-webgl') === 'ready' &&
+            canvas.width > 0 &&
+            canvas.height > 0
+          );
+        }),
+      { message: 'a live WebGL2 context backs the canvas' },
+    )
+    .toBe(true);
 
-    // Export confirms that the reopened browser session contains the saved data.
-    step = 'encrypted export from reopened session';
-    const downloadReady = page.waitForEvent('download');
-    await page
-      .getByRole('button', { name: 'Export encrypted workspace backup', exact: true })
-      .click();
-    const download = await downloadReady;
-    const downloadedPath = await download.path();
-    expect(downloadedPath).not.toBeNull();
-    const exported = await readFile(downloadedPath!, 'utf8');
-    expect(exported).not.toContain(description);
-    expect(exported).not.toContain(password);
-    expect(await persistence.readFile(new Blob([exported]), password)).toMatchObject({
-      id: entries[0].id,
-      name: workspaceName,
-      network: 'mainnet',
-      description,
-    });
-    expect(unexpectedApiCalls, 'runtime smoke requires no chain lookup').toBe(0);
-    expect(errors, 'production browser errors').toEqual([]);
-    await context.tracing.stop();
-    console.log(
-      'Production runtime smoke passed: app boot, WebGL2 context, bundled encryption worker, encrypted save/reload/unlock/export. No live upstream or visual validation.',
-    );
-  } catch (error) {
+  step = 'reload and worker unlock';
+  await page.reload();
+  const workerCount = encryptionWorkers();
+  await page.locator('.saved-row').filter({ hasText: workspaceName }).click();
+  const unlock = page.getByRole('dialog', { name: 'Unlock workspace' });
+  await unlock.getByLabel('Password', { exact: true }).fill(password);
+  await unlock.getByRole('button', { name: 'Unlock workspace', exact: true }).click();
+  await expect(page.getByRole('navigation', { name: 'Open workspaces' })).toContainText(
+    workspaceName,
+  );
+  expect(encryptionWorkers(), 'unlock executes a fresh bundled worker').toBeGreaterThan(
+    workerCount,
+  );
+
+  // Export confirms that the reopened browser session contains the saved data.
+  step = 'encrypted export from reopened session';
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Export encrypted workspace backup', exact: true }).click(),
+  ]);
+  const downloadedPath = await download.path();
+  expect(downloadedPath).not.toBeNull();
+  const exported = await readFile(downloadedPath!, 'utf8');
+  expect(exported).not.toContain(description);
+  expect(exported).not.toContain(password);
+  expect(await persistence.readFile(new Blob([exported]), password)).toMatchObject({
+    id: entries[0].id,
+    name: workspaceName,
+    network: 'mainnet',
+    description,
+    chainData: { transactions },
+  });
+  expect(unexpectedApiCalls, 'runtime smoke requires no chain lookup').toBe(0);
+  expect(errors, 'production browser errors').toEqual([]);
+  await context.tracing.stop();
+  console.log(
+    'Production runtime smoke passed: app boot, WebGL2 context, bundled encryption worker, encrypted save/reload/unlock/export. No live upstream or visual validation.',
+  );
+} catch (error) {
+  const diagnostics: string[] = [];
+  try {
     await mkdir(artifacts, { recursive: true });
     await writeFile(path.join(artifacts, 'failure.txt'), `${step}\n${String(error)}\n`);
-    await context.tracing.stop({ path: path.join(artifacts, 'trace.zip') }).catch(() => {});
-    throw error;
+    diagnostics.push('artifacts/production-smoke/failure.txt');
+  } catch {
+    // Report the smoke failure even if its diagnostics cannot be written.
   }
-} catch {
+  if (context && tracing) {
+    try {
+      await context.tracing.stop({ path: path.join(artifacts, 'trace.zip') });
+      diagnostics.push('artifacts/production-smoke/trace.zip');
+    } catch {
+      // The context may already be closed, for example during a timeout.
+    }
+  }
   console.error(
-    `Production runtime smoke failed at ${step}. Diagnostics: artifacts/production-smoke.`,
+    `Production runtime smoke failed at ${step}.${diagnostics.length ? ` Diagnostics: ${diagnostics.join(', ')}.` : ''}`,
   );
   process.exitCode = 1;
 } finally {

@@ -29,7 +29,7 @@
     "licenses": "node scripts/licenses.mjs",
     "format": "prettier --write src server scripts tests *.ts *.css *.json",
     "format:check": "prettier --check src server scripts tests *.ts *.css *.json",
-    "test:production:http": "node --use-system-ca --import tsx scripts/smoke-production-http.ts",
+    "test:production:http": "node --use-system-ca scripts/smoke-production-http.mjs",
     "test:production": "npm run test:production:http && node --use-system-ca --import tsx scripts/smoke-production.ts"
   },
   "dependencies": {

@@ -39,6 +39,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+        if: inputs.scope == 'runtime'
       - run: npx playwright install --with-deps chromium
       - name: Check production runtime
         if: inputs.scope == 'runtime'
@@ -52,10 +53,12 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true; rm -rf "$config_dir"' EXIT
           for attempt in {1..20}; do
-            if curl --fail --silent http://127.0.0.1:4300/ >/dev/null; then break; fi
+            if curl --fail --silent --max-time 2 http://127.0.0.1:4300/ >/dev/null; then break; fi
             sleep 1
           done
-          curl --fail --silent http://127.0.0.1:4300/ >/dev/null
+          curl --fail --silent --show-error --max-time 2 http://127.0.0.1:4300/ >/dev/null
+          curl --fail --silent --show-error --max-time 2 http://127.0.0.1:4300/api/networks |
+            jq -e '.networks == ["mainnet", "testnet4"]' >/dev/null
           npm run test:production
       - name: Run E2E smoke suite
         if: inputs.scope == 'e2e-smoke'
@@ -64,7 +67,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: browser-qa-failure-${{ github.run_id }}
+          name: browser-qa-failure-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/
           if-no-files-found: ignore
           retention-days: 7
