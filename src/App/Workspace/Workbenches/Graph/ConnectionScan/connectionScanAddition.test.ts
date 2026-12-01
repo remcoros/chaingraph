@@ -112,6 +112,33 @@ describe('scan path addition with terminal creator', () => {
     ]);
   });
 
+  it('promotes both routes before compaction can discard session-only context proof', () => {
+    const { workspace, creatorResult, creator } = fixture();
+    const contextSpender = {
+      ...transaction(4, 3),
+      vin: [
+        { txid: id(3), vout: 0 },
+        { txid: id(2), vout: 1 },
+      ],
+    };
+    workspace.connectionScans = {
+      runs: [],
+      evidence: { [id(2)]: creator, [id(4)]: contextSpender },
+    };
+    const result: ScanResult = {
+      ...creatorResult,
+      context: {
+        path: [tx(3), out(3), tx(4), out(2, 1), tx(2)],
+        directions: ['downstream', 'downstream', 'upstream', 'upstream'],
+      },
+    };
+    const added = addScanPathAddition(workspace, result);
+    expect(added.chainData.transactions[id(2)]).toBe(creator);
+    expect(added.chainData.transactions[id(4)]).toBe(contextSpender);
+    expect(added.view.graphNodeIds).toEqual(expect.arrayContaining(result.context!.path));
+    expect(() => parseWorkspace(added)).not.toThrow();
+  });
+
   it('does not append a creator already in the path or alter a transaction ending', () => {
     const { workspace, result, creatorResult, creator } = fixture();
     workspace.chainData.transactions[id(2)] = creator;
@@ -265,6 +292,16 @@ describe('scan path addition with terminal creator', () => {
 });
 
 describe('selecting a scan path node', () => {
+  it('blocks an imported output creator that contradicts a saved sibling prevout', () => {
+    const { workspace, creator } = fixture();
+    workspace.chainData.transactions[id(3)].vin = [
+      { txid: id(2), vout: 1, prevout: { value: 2, scriptPubKey: { hex: '51' } } },
+    ];
+    workspace.connectionScans = { runs: [], evidence: { [id(2)]: creator } };
+    expect(prepareScanNodeAddition(workspace, out(2)).blockedByConflict).toBe(true);
+    expect(() => addScanNodeAddition(workspace, out(2))).toThrow(/conflicts/);
+    expect(workspace.chainData.transactions[id(2)]).toBeUndefined();
+  });
   it('loads only the clicked creator transaction without adding its outputs or the path', () => {
     const { workspace, run, creator } = fixture();
     const retained = replaceScanRun(workspace, run, { [id(2)]: creator });

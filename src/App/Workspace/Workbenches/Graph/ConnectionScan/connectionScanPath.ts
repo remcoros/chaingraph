@@ -120,7 +120,14 @@ export function addScanPath(
   result: ScanResult,
   prefixLength?: number,
 ): Workspace {
-  const prepared = prepareScanPath(workspace, result, prefixLength);
+  return addPreparedScanPath(workspace, prepareScanPath(workspace, result, prefixLength));
+}
+
+/** Promote the complete verified proof before compacting retained scan evidence. */
+export function addPreparedScanPath(
+  workspace: Workspace,
+  prepared: ReturnType<typeof prepareScanPath>,
+): Workspace {
   if (prepared.blockedByConflict)
     throw new Error('Path evidence conflicts. Choose a preceding verified prefix.');
   if (prepared.missingTxids.length)
