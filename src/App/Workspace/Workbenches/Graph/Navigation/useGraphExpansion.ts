@@ -197,6 +197,9 @@ export function useGraphExpansion({
         )
           return;
         const spendingNodeIds = result.transactions.map((item) => transactionReference(item.txid));
+        const nextOffset = 'nextOffset' in result ? result.nextOffset : undefined;
+        const openSpender =
+          node.kind === 'output' && result.transactions.length === 1 && nextOffset === undefined;
         const connectingOutputs = result.transactions.flatMap((item) =>
           item.vin.flatMap((input) =>
             input.txid === transaction.txid &&
@@ -208,7 +211,7 @@ export function useGraphExpansion({
         );
         workspaces.active?.edit((current) => {
           const admitted = addGraphNodes(current, [...spendingNodeIds, ...connectingOutputs]);
-          return node.kind === 'output' && result.transactions.length === 1
+          return openSpender
             ? {
                 ...admitted,
                 view: {
@@ -224,9 +227,9 @@ export function useGraphExpansion({
               }
             : admitted;
         });
-        if ('nextOffset' in result && result.nextOffset !== undefined)
+        if (nextOffset !== undefined && 'nextOffset' in result)
           spendingOffsets.current.set(searchKey, {
-            offset: result.nextOffset,
+            offset: nextOffset,
             unavailableTxids: result.unavailableTxids,
           });
         else spendingOffsets.current.delete(searchKey);
@@ -248,15 +251,14 @@ export function useGraphExpansion({
         signal.throwIfAborted();
         const active = getUnlocked(activeWorkspace.id)?.data;
         if (
-          notice &&
-          active &&
-          selectionGeneration.current === generation &&
-          activeWorkspaceRef.current?.id === activeWorkspace.id &&
-          traceSourceExists(active.chainData, traceSourceId)
+          !active ||
+          selectionGeneration.current !== generation ||
+          activeWorkspaceRef.current?.id !== activeWorkspace.id ||
+          !traceSourceExists(active.chainData, traceSourceId)
         )
-          setNotice(notice);
-        if (node.kind === 'output' && result.transactions.length === 1)
-          select(transactionReference(result.transactions[0].txid), options);
+          return;
+        if (notice) setNotice(notice);
+        if (openSpender) select(transactionReference(result.transactions[0].txid), options);
       }
       // Tracing extends the investigation without taking over its camera.
       // Initial framing, explicit Fit and Lock to selection own camera changes.

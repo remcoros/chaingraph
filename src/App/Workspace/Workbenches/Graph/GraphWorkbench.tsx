@@ -40,6 +40,7 @@ export function GraphWorkbench({ workspace }: { workspace: WorkspaceController }
     setNotice,
     selectedTransaction: tx,
     canTraceAncestry,
+    canLoadChainData,
     operation: workspaceOperation,
     workbench,
     viewOwner,
@@ -242,6 +243,8 @@ export function GraphWorkbench({ workspace }: { workspace: WorkspaceController }
         (entry) => !canvasIds.has(transactionReference(entry.txid)),
       ).length
     : 0;
+  const canLookUpAddressHistory =
+    canLoadChainData && (!addressHistory || addressHistory.source === 'loaded transactions');
   const graphContextToolbar = activeWorkspace ? (
     <GraphContextToolbar
       contextTitle={
@@ -250,10 +253,16 @@ export function GraphWorkbench({ workspace }: { workspace: WorkspaceController }
       selectedKind={selected?.kind}
       canOpenAddress={!!selectedInputOutputAddress}
       onOpenAddress={openOutputAddress}
-      canShowOutputs={!!selectedAddressForToolbar}
+      canShowOutputs={
+        !!selectedAddressForToolbar &&
+        (addressOutputCount > 0 ||
+          (!addressOutputIds.length && canLoadChainData && !addressHistory?.complete))
+      }
       outputCount={addressOutputCount}
       onShowOutputs={showAddressOutputs}
-      canShowLastTransactions={!!selectedAddressForToolbar}
+      canShowLastTransactions={
+        !!selectedAddressForToolbar && (lastAddressTransactionCount > 0 || canLookUpAddressHistory)
+      }
       lastTransactionCount={lastAddressTransactionCount}
       onShowLastTransactions={showLastAddressTransactions}
       sides={contextSides}

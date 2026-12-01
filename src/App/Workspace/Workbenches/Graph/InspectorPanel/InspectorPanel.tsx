@@ -105,6 +105,7 @@ export function InspectorPanel({
         </button>
         <button
           className={`wallet-panel-tab wallet-panel-tab-wide ${shownRightTab === 'inspect' ? 'active' : ''}`}
+          aria-pressed={shownRightTab === 'inspect'}
           onClick={() => setRightTab('inspect')}
         >
           <InspectorTabIcon size={15} aria-hidden="true" /> {inspectorTab.label}

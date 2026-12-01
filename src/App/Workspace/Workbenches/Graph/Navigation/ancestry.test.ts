@@ -11,17 +11,17 @@ describe('bounded previous transaction tracing', () => {
   it('honors depth and traverses cached parents without fetching them again', async () => {
     const root = tx(1, [2, 3]),
       parent = tx(2, [4]),
-      other = tx(3, [4]);
-    const records = [parent, other, tx(4, [5]), tx(5)];
+      other = tx(3, [5]);
+    const records = [parent, other, tx(4, [6]), tx(5), tx(6)];
     const fetch = vi.fn(async (key: string) => records.find((t) => t.txid === key)!);
     const one = await loadAncestors([root], { [parent.txid]: parent }, 1, { fetch });
     expect(one.transactions.map((t) => t.txid)).toEqual([id(3)]);
     expect(one.resolvedTransactionIds).toEqual([id(1), id(2), id(3)]);
     fetch.mockClear();
     const two = await loadAncestors([root], { [parent.txid]: parent }, 2, { fetch });
-    expect(new Set(two.transactions.map((t) => t.txid))).toEqual(new Set([id(3), id(4)]));
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(two.resolvedTransactionIds).toEqual([id(1), id(2), id(3), id(4)]);
+    expect(new Set(two.transactions.map((t) => t.txid))).toEqual(new Set([id(3), id(4), id(5)]));
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(two.resolvedTransactionIds).toEqual([id(1), id(2), id(3), id(4), id(5)]);
   });
   it('reports cached roots and direct parents for explicit promotion without revealing grandchildren', async () => {
     const root = tx(1, [2]),

@@ -86,7 +86,8 @@ function ScriptInspectorBody({
 }) {
   const [choice, setChoice] = useState('');
   const transaction = related.find(({ tx }) => tx.txid === choice)?.tx ?? related[0]?.tx;
-  const [raw, setRaw] = useState<RawInspection>();
+  const [rawResult, setRaw] = useState<RawInspection>();
+  const raw = rawResult?.txid === transaction?.txid ? rawResult : undefined;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [inputIndex, setInputIndex] = useState(0);

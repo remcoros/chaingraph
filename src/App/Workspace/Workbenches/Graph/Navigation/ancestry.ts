@@ -9,12 +9,16 @@ export async function loadAncestors(
   options: {
     signal?: AbortSignal;
     loadedOnly?: boolean;
+    maxDownloads?: number;
     /** Bound to the initiating workspace network, or an offline fixture. */
     fetch: (txid: string, signal?: AbortSignal) => Promise<Transaction>;
     onProgress?: (message: string) => void;
   },
 ) {
   if (depth !== 1 && depth !== 2) throw new Error('Choose one or two previous levels.');
+  const maxDownloads = options.maxDownloads ?? MAX_SCAN_TRANSACTIONS;
+  if (!Number.isInteger(maxDownloads) || maxDownloads < 0 || maxDownloads > MAX_SCAN_TRANSACTIONS)
+    throw new Error('Invalid previous transaction download limit.');
   const known = new Map(Object.entries(existing));
   roots.forEach((tx) => known.set(tx.txid, tx));
   const visited = new Set(roots.map((tx) => tx.txid));
@@ -32,7 +36,7 @@ export async function loadAncestors(
     ids.forEach((id) => visited.add(id));
     const missing = ids.filter((id) => !known.has(id));
     incomplete ||= missing.length > 0;
-    const batch = options.loadedOnly ? [] : missing.slice(0, MAX_SCAN_TRANSACTIONS - requested);
+    const batch = options.loadedOnly ? [] : missing.slice(0, maxDownloads - requested);
     truncated ||= batch.length < missing.length;
     requested += batch.length;
     let done = 0;

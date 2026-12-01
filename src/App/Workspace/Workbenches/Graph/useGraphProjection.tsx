@@ -391,10 +391,8 @@ export function useGraphProjection({
     return projectGraphAddresses(completeGraph, false, hiddenIds);
   }, [completeGraph, graphWithoutAddresses, hiddenIds, appliedGraphRequest.showAddresses]);
   const hiddenCount = useMemo(
-    () =>
-      recoveryGraph.nodes.filter((node) => admittedIds.has(node.id) && hiddenIds.has(node.id))
-        .length,
-    [recoveryGraph, hiddenIds, admittedIds],
+    () => completeAdmittedGraph.nodes.filter((node) => hiddenIds.has(node.id)).length,
+    [completeAdmittedGraph, hiddenIds],
   );
   const visibleEntityCount = useMemo(
     () => admittedGraph.nodes.filter((node) => !hiddenIds.has(node.id)).length,
@@ -480,10 +478,10 @@ export function useGraphProjection({
   // Match graph lists connected context so links stay explainable. Context is
   // excluded from Select matching; explicit selections remain batch targets.
   const entityBatchNodes = useMemo(() => {
-    if (entityVisibility !== 'graph') return entityNodes;
+    if (!entityFiltersLinked || entityVisibility !== 'graph') return entityNodes;
     const context = new Set(visibleGraph.contextNodeIds);
     return entityNodes.filter((node) => !context.has(node.id));
-  }, [entityNodes, entityVisibility, visibleGraph]);
+  }, [entityFiltersLinked, entityNodes, entityVisibility, visibleGraph]);
   const canvasIds = useMemo(
     () => new Set(visibleGraph.nodes.map((node) => node.id)),
     [visibleGraph],
