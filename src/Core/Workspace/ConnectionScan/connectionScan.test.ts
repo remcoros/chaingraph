@@ -71,7 +71,7 @@ describe('bounded connection traversal', () => {
     async (direction, relationship, edges) => {
       const run = await runConnectionScan(
         options([...edges] as Edge[], {
-          settings: { ...DEFAULT_SCAN_SETTINGS, direction },
+          settings: { ...DEFAULT_SCAN_SETTINGS, direction, maxHops: 2 },
         }),
       );
       const result = run.results.find((item) => item.relationship === relationship)!;
@@ -87,6 +87,13 @@ describe('bounded connection traversal', () => {
         Array(2).fill(direction === 'upstream' ? 'downstream' : 'upstream'),
       );
       expect(run.examined).toBe(3);
+      const shorter = await runConnectionScan(
+        options([...edges] as Edge[], {
+          settings: { ...DEFAULT_SCAN_SETTINGS, direction, maxHops: 1 },
+        }),
+      );
+      expect(shorter.examined).toBe(3);
+      expect(shorter.results.some((item) => item.relationship === relationship)).toBe(false);
     },
   );
 
@@ -151,7 +158,7 @@ describe('bounded connection traversal', () => {
     expect(run.results.every((result) => !result.path.includes(out(2)))).toBe(true);
   });
 
-  it('records depth limits without result rows and enforces the combined meeting hop limit', async () => {
+  it('records directed depth limits without result rows', async () => {
     const run = await runConnectionScan(
       options(pathEdges, { settings: { ...DEFAULT_SCAN_SETTINGS, maxHops: 1 } }),
     );
@@ -288,9 +295,13 @@ describe('bounded connection traversal', () => {
 
   it('stops elapsed work and rejects a late neighbor response', async () => {
     let now = 0;
+    const onProgress = vi.fn<NonNullable<ConnectionScanOptions['onProgress']>>();
     const run = await runConnectionScan(
       options(pathEdges, {
+        targetIds: [out(1)],
+        settings: { ...DEFAULT_SCAN_SETTINGS, direction: 'downstream' },
         now: () => now,
+        onProgress,
         resolveNeighbors: async () => {
           now = DEFAULT_SCAN_SETTINGS.maxMilliseconds + 1;
           return { nodeIds: [out(1)] };
@@ -299,6 +310,7 @@ describe('bounded connection traversal', () => {
     );
     expect(run.stopReasons).toContain('time');
     expect(run.results).toEqual([]);
+    expect(onProgress.mock.calls.flatMap(([snapshot]) => snapshot.results)).toEqual([]);
   });
 
   it.each(['source', 'target'] as const)(
@@ -355,18 +367,36 @@ describe('bounded connection traversal', () => {
 
   it('cancels pending work without accepting its late neighbors', async () => {
     const controller = new AbortController();
-    const run = await runConnectionScan(
+    let markDispatched!: () => void;
+    const dispatched = new Promise<void>((resolve) => {
+      markDispatched = resolve;
+    });
+    let sendReply!: (value: { nodeIds: string[] }) => void;
+    const reply = new Promise<{ nodeIds: string[] }>((resolve) => {
+      sendReply = resolve;
+    });
+    const onProgress = vi.fn<NonNullable<ConnectionScanOptions['onProgress']>>();
+    const pending = runConnectionScan(
       options(pathEdges, {
+        targetIds: [out(1)],
+        settings: { ...DEFAULT_SCAN_SETTINGS, direction: 'downstream' },
         signal: controller.signal,
-        resolveNeighbors: async () => {
-          controller.abort();
-          return { nodeIds: [out(1)] };
+        onProgress,
+        resolveNeighbors: () => {
+          markDispatched();
+          return reply;
         },
       }),
     );
+    await dispatched;
+    controller.abort();
+    const run = await pending;
+    sendReply({ nodeIds: [out(1)] });
+    await reply;
     expect(run.status).toBe('cancelled');
     expect(run.stopReasons).toContain('cancelled');
     expect(run.results).toEqual([]);
+    expect(onProgress.mock.calls.flatMap(([snapshot]) => snapshot.results)).toEqual([]);
   });
 
   it('sanitizes resolver failures into useful boundaries', async () => {

@@ -95,23 +95,33 @@ describe('automatic connection qualification against frozen routes', () => {
     expect(result.context?.path).toEqual([tx(5), out(4), tx(4), out(3), tx(3), out(1)]);
   });
 
-  it('deduplicates opposite views of the same loop across reruns', async () => {
-    const known: Edge[] = [
-      [out(1), tx(4)],
-      [out(2), tx(4)],
-    ];
-    const edges: Edge[] = [
-      ...known,
+  it('deduplicates a loop when discovery and context routes trade places across reruns', async () => {
+    const throughFunding: Edge[] = [
       [tx(1), out(1)],
       [tx(1), out(1, 1)],
       [out(1, 1), tx(2)],
       [tx(2), out(2)],
     ];
-    const a = await scan(edges, known, { targetIds: [out(1), out(2)] });
-    const b = await scan(edges, known, { id: 'second', targetIds: [out(2), out(1)] });
-    const connections = a.results.filter((r) => r.kind === 'connection');
-    expect(connections).toHaveLength(1);
-    expect(scanReconnectionKey(connections[0])).toBeDefined();
+    const throughSpending: Edge[] = [
+      [out(1), tx(4)],
+      [out(2), tx(4)],
+    ];
+    const edges = [...throughFunding, ...throughSpending];
+    const endpoints = { source: out(1), targetIds: [out(2)] };
+    const a = await scan(edges, throughSpending, endpoints);
+    const b = await scan(edges, throughFunding, {
+      ...endpoints,
+      id: 'second',
+      settings: { ...DEFAULT_SCAN_SETTINGS, direction: 'downstream' },
+    });
+    const first = a.results.filter((r) => r.kind === 'connection');
+    const second = b.results.filter((r) => r.kind === 'connection');
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(first[0].path).not.toEqual(second[0].path);
+    expect(first[0].path).toEqual(second[0].context?.path);
+    expect(second[0].path).toEqual(first[0].context?.path);
+    expect(scanReconnectionKey(first[0])).toBe(scanReconnectionKey(second[0]));
     expect(
       mergeScanRunSnapshots([a], [b])
         .flatMap((r) => r.results)
