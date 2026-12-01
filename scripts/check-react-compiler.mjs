@@ -15,7 +15,12 @@ import { transformSync } from 'oxc-transform-react';
 const root = path.join(import.meta.dirname, '..', 'src');
 const verbose = process.argv.includes('--verbose');
 const maxIndex = process.argv.indexOf('--max');
-const budget = maxIndex === -1 ? undefined : Number(process.argv[maxIndex + 1]);
+const max = maxIndex === -1 ? undefined : process.argv[maxIndex + 1];
+const budget = max === undefined ? undefined : Number(max);
+if (maxIndex !== -1 && (!/^\d+$/.test(max ?? '') || !Number.isSafeInteger(budget))) {
+  console.error('--max requires a non-negative safe integer.');
+  process.exit(1);
+}
 
 // Every known bailout is listed explicitly so fixes ratchet the baseline down.
 // Do not add an entry without reviewing why the affected component or hook is
@@ -51,7 +56,7 @@ for (const file of sources(root)) {
   const relative = path.relative(path.join(root, '..'), file);
   affected.push([relative, errors.length]);
   for (const error of errors) {
-    const reason = error.message.replace(/\(BuildHIR[^)]*\)\s*/, '').slice(0, 72);
+    const reason = error.message.replace(/\(BuildHIR[^)]*\)\s*/, '');
     byReason.set(reason, (byReason.get(reason) ?? 0) + 1);
     const fileReasons = observedBaseline.get(relative) ?? new Map();
     fileReasons.set(reason, (fileReasons.get(reason) ?? 0) + 1);
@@ -68,7 +73,7 @@ console.log(`React Compiler: ${compiled}/${files} files emit memoization, ${bail
 if (byReason.size) {
   console.log('\nBailouts by reason:');
   for (const [reason, count] of [...byReason].sort((a, b) => b[1] - a[1]))
-    console.log(`  ${String(count).padStart(3)}  ${reason}`);
+    console.log(`  ${String(count).padStart(3)}  ${reason.slice(0, 72)}`);
 }
 if (affected.length) {
   console.log('\nFiles with bailouts:');

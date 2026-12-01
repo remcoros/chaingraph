@@ -13,8 +13,9 @@ for (const [folder, pkg] of Object.entries(lock.packages).sort(([a], [b]) =>
   let names;
   try {
     names = await readdir(folder);
-  } catch {
-    continue;
+  } catch (error) {
+    if (error.code === 'ENOENT' && pkg.optional) continue;
+    throw new Error(`Could not read runtime dependency files for ${folder}.`);
   }
   const files = names
     .filter((n) => /^(licen[sc]e|copying|ofl)(\.|$)/i.test(n))
