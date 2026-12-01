@@ -807,16 +807,19 @@ export async function fetchIndexedSpenders(
       group.push(row);
       groups.set(row.spendingtxid, group);
     }
-  const unresolved: SpendingOutpoint[] = [];
+  const rowsByPoint = new Map(rows.map((row) => [pointKey(row), row]));
+  const unresolved = new Map<string, SpendingOutpoint>();
+  const markUnresolved = ({ txid, vout }: SpendingOutpoint) => {
+    unresolved.set(pointKey({ txid, vout }), { txid, vout });
+  };
   const boundedGroups = [...groups].slice(0, 250);
   let inspected = 0;
-  for (const [, group] of [...groups].slice(250))
-    unresolved.push(...group.map(({ txid, vout }) => ({ txid, vout })));
+  for (const [, group] of [...groups].slice(250)) group.forEach(markUnresolved);
   await mapLimit(boundedGroups, TRANSACTION_BATCH_CONCURRENCY, async ([txid, group]) => {
     // Connection scans share this allowance with traversal and history fallback.
     // A declined candidate stays unresolved; thrown cancellation/deadline errors propagate.
     if (beforeInspect?.(txid) === false) {
-      unresolved.push(...group.map(({ txid, vout }) => ({ txid, vout })));
+      group.forEach(markUnresolved);
       return;
     }
     inspected++;
@@ -834,6 +837,10 @@ export async function fetchIndexedSpenders(
             true,
           );
           if (!header) throw new Error('Containing block unavailable.');
+          const previousStatus = tx.status;
+          const sameBlock =
+            previousStatus?.blockhash === blockhash &&
+            (previousStatus.kind === 'confirmed' || previousStatus.kind === 'inactive');
           tx = {
             ...tx,
             status: {
@@ -841,8 +848,8 @@ export async function fetchIndexedSpenders(
               blockhash,
               blockHeight: header.active ? header.height : undefined,
               confirmations: header.active ? undefined : -1,
-              blocktime: undefined,
-              time: undefined,
+              blocktime: sameBlock ? previousStatus.blocktime : undefined,
+              time: sameBlock ? previousStatus.time : undefined,
             },
           };
         } else {
@@ -878,8 +885,15 @@ export async function fetchIndexedSpenders(
         (blockhash
           ? tx.status?.blockhash !== blockhash || tx.status?.blockHeight === undefined
           : !(tx.status?.kind === 'mempool'))
-      )
-        unresolved.push(...group.map(({ txid, vout }) => ({ txid, vout })));
+      ) {
+        group.forEach(markUnresolved);
+        return;
+      }
+      for (const input of tx.vin) {
+        if (input.txid === undefined || input.vout === undefined) continue;
+        const row = rowsByPoint.get(pointKey({ txid: input.txid, vout: input.vout }));
+        if (row && row.spendingtxid !== tx.txid) markUnresolved(row);
+      }
     } catch (error) {
       signal?.throwIfAborted();
       if (
@@ -887,18 +901,17 @@ export async function fetchIndexedSpenders(
         ['backend-unavailable', 'rate-limited'].includes(classifyRpcFailure(error))
       )
         throw error;
-      unresolved.push(...group.map(({ txid, vout }) => ({ txid, vout })));
+      group.forEach(markUnresolved);
     }
   });
   signal?.throwIfAborted();
-  const unresolvedKeys = new Set(unresolved.map(pointKey));
   return {
-    exact: unresolved.length ? 'unavailable' : 'complete',
+    exact: unresolved.size ? 'unavailable' : 'complete',
     transactions: [...transactions.values()],
-    unresolved,
+    unresolved: [...unresolved.values()],
     inspected,
     unavailableTxids: [...groups]
-      .filter(([, group]) => group.some((row) => unresolvedKeys.has(pointKey(row))))
+      .filter(([, group]) => group.some((row) => unresolved.has(pointKey(row))))
       .map(([id]) => id),
   };
 }
@@ -962,6 +975,7 @@ export async function loadSpending(
       lookup: 'index',
       provenance: { exact: indexed.exact },
     };
+  const attemptedIndex = indexed !== undefined && indexed.exact !== 'not-configured';
   const outputs = selected;
   const hashes = outputs.map((output) => outputScriptHash(output, w.network));
   const scripts = [...new Set(hashes.filter((h): h is string => h !== undefined))];
@@ -985,11 +999,7 @@ export async function loadSpending(
       signal?.throwIfAborted();
       if (classifyRpcFailure(error) === 'history-limit') {
         historyLimit = true;
-      } else if (
-        (!indexed || indexed.exact === 'not-configured') &&
-        !previousUnavailableTxids.length
-      )
-        throw error;
+      } else if (!attemptedIndex && !previousUnavailableTxids.length) throw error;
       failed++;
       return [];
     }
@@ -1021,7 +1031,7 @@ export async function loadSpending(
           : await fetchTransaction(w.network, id, signal, heights.get(id), fetchHints);
       } catch (error) {
         signal?.throwIfAborted();
-        if (!indexed && !previousUnavailableTxids.length) throw error;
+        if (!attemptedIndex && !previousUnavailableTxids.length) throw error;
         failed++;
         return undefined;
       }
@@ -1043,22 +1053,18 @@ export async function loadSpending(
   ].filter((id) => !resolvedIds.has(id));
   failed += unavailableTxids.length;
   const exact = indexed?.exact ?? 'not-attempted';
-  const fallback = historyLimit
-    ? 'history-limit'
-    : nextOffset !== undefined || hashes.some((h) => h === undefined) || failed > 0
-      ? 'partial'
-      : 'complete';
+  const truncated = nextOffset !== undefined || hashes.some((h) => h === undefined) || failed > 0;
+  const coverage = truncated ? 'partial' : 'complete';
   return {
     transactions: [
       ...new Map([...(indexed?.transactions ?? []), ...matches].map((t) => [t.txid, t])).values(),
     ],
-    truncated: nextOffset !== undefined || hashes.some((h) => h === undefined) || failed > 0,
-    ...((indexed !== undefined && indexed.exact !== 'not-configured') ||
-    previousUnavailableTxids.length
+    truncated,
+    ...(attemptedIndex || previousUnavailableTxids.length
       ? { lookup: 'electrum-fallback' as const, ...(failed ? { failed } : {}) }
       : {}),
     ...(unavailableTxids.length ? { unavailableTxids } : {}),
     ...(!fallbackFailed && nextOffset !== undefined ? { nextOffset } : {}),
-    provenance: { exact, fallback },
+    provenance: { exact, fallback: historyLimit ? 'history-limit' : coverage },
   };
 }

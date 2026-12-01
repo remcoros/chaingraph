@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { verboseTransaction } from '../../fixtures/verboseTransaction';
 import {
   backendNetworks,
+  classifyRpcFailure,
   fetchIndexedSpenders,
   loadSpending,
 } from '../../../src/Core/ChainData/api';
@@ -116,6 +117,36 @@ describe('optional exact output spending lookup', () => {
     });
     expect(calls.filter((c) => c.method === 'getrawtransaction')).toHaveLength(1);
     expect(calls.every((c) => c.network === 'testnet4')).toBe(true);
+  });
+  it('keeps index coverage unresolved when the verified spender uses an outpoint with an empty index row', async () => {
+    const other = { ...point, vout: 1 };
+    indexReply = [{ ...point, spendingtxid: spender.txid }, other];
+    handler = (call) =>
+      call.method === 'getrawtransaction' ? ok({ ...spender, vin: [point, other] }) : undefined;
+    expect(await fetchIndexedSpenders('testnet4', [point, other], {})).toMatchObject({
+      exact: 'unavailable',
+      unresolved: [other],
+      transactions: [{ txid: spender.txid }],
+    });
+  });
+  it('propagates a candidate rate limit on the first spending page with no configured index', async () => {
+    enabled = [];
+    await backendNetworks();
+    history = [{ tx_hash: spender.txid, height: 0 }];
+    handler = (call) =>
+      call.method === 'getrawtransaction'
+        ? Response.json({ error: 'Rate limit reached' }, { status: 429 })
+        : undefined;
+    const failure = await loadSpending(
+      root,
+      { network: workspace().network, transactions: workspace().chainData.transactions },
+      0,
+    ).catch((error: unknown) => error);
+    expect(classifyRpcFailure(failure)).toBe('rate-limited');
+    expect(calls.map((call) => call.method)).toEqual([
+      'blockchain.scripthash.get_history',
+      'getrawtransaction',
+    ]);
   });
   it('uses a confirmed block hint without txindex, preserving verbosity fallback', async () => {
     indexReply = [{ ...point, spendingtxid: spender.txid, blockhash: id(9) }];
@@ -248,13 +279,13 @@ describe('optional exact output spending lookup', () => {
     expect(calls.map((call) => call.method)).toEqual(['blockchain.scripthash.get_history']);
   });
   it.each([
-    null,
-    [],
-    [point, point],
-    [{ ...point, vout: 1 }],
-    [{ ...point, spendingtxid: 'bad' }],
-    [{ ...point, blockhash: id(9) }],
-  ])('falls back for malformed or partial replies: %j', async (reply) => {
+    { reply: null },
+    { reply: [] },
+    { reply: [point, point] },
+    { reply: [{ ...point, vout: 1 }] },
+    { reply: [{ ...point, spendingtxid: 'bad' }] },
+    { reply: [{ ...point, blockhash: id(9) }] },
+  ])('falls back for malformed or partial replies: %j', async ({ reply }) => {
     indexReply = reply;
     history = [{ tx_hash: spender.txid, height: 0 }];
     const result = await loadSpending(
@@ -357,6 +388,43 @@ describe('optional exact output spending lookup', () => {
     expect(result?.unresolved).toEqual([point]);
     expect(result?.transactions[0].status?.confirmations).toBe(-1);
     expect(calls.filter((c) => c.method === 'getblockheader')).toHaveLength(2);
+  });
+  it('keeps saved block timestamps only when a spender lookup verifies the same block', async () => {
+    const recordedBlock = id(9);
+    const recordedTime = 1_690_168_629;
+    const transactions = {
+      ...workspace().chainData.transactions,
+      [spender.txid]: {
+        ...spender,
+        status: {
+          kind: 'confirmed' as const,
+          blockhash: recordedBlock,
+          blockHeight: 100,
+          blocktime: recordedTime,
+          time: recordedTime,
+        },
+      },
+    };
+    const saved = { network: workspace().network, transactions };
+
+    indexReply = [{ ...point, spendingtxid: spender.txid, blockhash: recordedBlock }];
+    const sameBlock = await loadSpending(root, saved, 0);
+    expect(sameBlock.transactions[0].status).toMatchObject({
+      kind: 'confirmed',
+      blockhash: recordedBlock,
+      blocktime: recordedTime,
+      time: recordedTime,
+    });
+
+    const differentBlock = id(10);
+    indexReply = [{ ...point, spendingtxid: spender.txid, blockhash: differentBlock }];
+    const moved = await loadSpending(root, saved, 0);
+    expect(moved.transactions[0].status).toMatchObject({
+      kind: 'confirmed',
+      blockhash: differentBlock,
+    });
+    expect(moved.transactions[0].status?.blocktime).toBeUndefined();
+    expect(moved.transactions[0].status?.time).toBeUndefined();
   });
   it('keeps unavailable transaction data and failed fallback explicitly partial', async () => {
     handler = (c) =>
