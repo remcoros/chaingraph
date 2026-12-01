@@ -59,17 +59,19 @@ it.each([
   const close = vi.fn();
   render(<HelpDialog onClose={close} />);
   const help = screen.getByRole('img', { name: 'Transaction text help' });
+  const active = screen.getByRole('button', { name: 'Cancel' });
+  expect(document.activeElement).toBe(active);
   const event = new Event(eventType, { bubbles: true });
   Object.defineProperty(event, 'pointerType', { value: pointerType });
   fireEvent(help, event);
   expect(screen.getByRole('tooltip')).toBeTruthy();
 
-  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  fireEvent.keyDown(active, { key: 'Escape' });
 
   expect(screen.queryByRole('tooltip')).toBeNull();
-  expect(document.activeElement).toBe(help);
+  expect(document.activeElement).toBe(active);
   expect(close).not.toHaveBeenCalled();
-  fireEvent.keyDown(help, { key: 'Escape' });
+  fireEvent.keyDown(active, { key: 'Escape' });
   expect(close).toHaveBeenCalledOnce();
 });
 

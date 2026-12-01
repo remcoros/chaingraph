@@ -60,7 +60,7 @@ export function useDialogFocus(
           ...el!.querySelectorAll<HTMLElement>(
             'button:not(:disabled),input:not(:disabled),select,textarea,a[href],[tabindex]:not([tabindex="-1"])',
           ),
-        ].filter((x) => x.offsetParent !== null && x.tabIndex >= 0);
+        ].filter((x) => x.offsetParent !== null && x.tabIndex >= 0 && !x.matches(':disabled'));
         if (!items.length) return;
         const first = items[0],
           last = items[items.length - 1];

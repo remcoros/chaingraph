@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { WORKBENCH_TOUR, availableTourSteps } from './steps';
 import type { TourStep } from './steps';
 import { useWalletTourExample } from './useWalletTourExample';
@@ -34,6 +34,7 @@ export interface Tour {
  */
 export function useTour(subject: TourSubject): Tour {
   const { workspaceId, hasWallets, hasSelection, hasTransactions } = subject;
+  const offered = useRef(false);
   const [visit, setVisit] = useState<{
     workspaceId: string | undefined;
     activeId: string | undefined;
@@ -55,17 +56,16 @@ export function useTour(subject: TourSubject): Tour {
   // and marking the visit is what makes an effect right here; the tour state it
   // opens is a consequence of that external record, not derived from props.
   useEffect(() => {
-    if (!workspaceId) return;
+    if (!workspaceId || offered.current) return;
+    offered.current = true;
     try {
-      if (!localStorage.getItem(SEEN_KEY)) {
-        // oxlint-disable-next-line react/set-state-in-effect -- Reads and marks a visit in localStorage; the tour it opens follows that external record.
-        setVisit({ workspaceId, activeId: WORKBENCH_TOUR[0].id });
-        localStorage.setItem(SEEN_KEY, '1');
-      }
+      if (localStorage.getItem(SEEN_KEY)) return;
+      localStorage.setItem(SEEN_KEY, '1');
     } catch {
-      // A denied/full store must not crash an unlocked workspace or block export.
-      setVisit({ workspaceId, activeId: WORKBENCH_TOUR[0].id });
+      // When storage is unavailable, the current App still remembers the offer.
     }
+    // oxlint-disable-next-line react/set-state-in-effect -- Opens the tour after checking and recording the visit in localStorage.
+    setVisit({ workspaceId, activeId: WORKBENCH_TOUR[0].id });
   }, [workspaceId]);
 
   return {

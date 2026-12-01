@@ -43,15 +43,14 @@ export function WorkspaceHome({
   onDelete,
 }: Props) {
   const [filter, setFilter] = useState('');
-  const shown = saved.filter((entry) =>
-    (
-      sessions.find((session) => session.data.id === entry.id)?.data.name ??
-      entry.publicName ??
-      'Encrypted workspace'
-    )
-      .toLowerCase()
-      .includes(filter.toLowerCase()),
-  );
+  const openSessions = new Map(sessions.map((session) => [session.data.id, session]));
+  const rows = saved.map((entry, index) => {
+    const open = openSessions.get(entry.id);
+    const title =
+      open?.data.name ?? entry.publicName ?? `Encrypted workspace ${saved.length - index}`;
+    return { entry, open, title };
+  });
+  const shown = rows.filter(({ title }) => title.toLowerCase().includes(filter.toLowerCase()));
   return (
     <main id="main-workspace" tabIndex={-1} className="welcome">
       <div className="welcome-copy">
@@ -108,7 +107,7 @@ export function WorkspaceHome({
           <h2>Saved in this browser</h2>
           <span>{saved.length}</span>
         </div>
-        {saved.length > 1 && (
+        {(saved.length > 1 || filter !== '') && (
           <input
             className="saved-search"
             aria-label="Find saved workspace"
@@ -130,45 +129,37 @@ export function WorkspaceHome({
           </div>
         ) : (
           <div className="saved-list">
-            {shown.map((entry, i) => (
+            {shown.map(({ entry, open, title }) => (
               <div className="saved-entry" key={entry.id}>
                 <button
                   className="saved-row"
                   onClick={() => {
-                    const open = sessions.find((s) => s.data.id === entry.id);
                     if (open) onActivate(entry.id);
                     else onUnlock(entry);
                   }}
                 >
                   <LockKeyhole size={19} />
                   <span>
-                    <strong>
-                      {sessions.find((s) => s.data.id === entry.id)?.data.name ??
-                        entry.publicName ??
-                        `Encrypted workspace ${saved.length - i}`}
-                    </strong>
+                    <strong>{title}</strong>
                     <small>{formatLocalTimestamp(entry.savedAt) ?? 'Unknown time'}</small>
-                    {sessions.find((session) => session.data.id === entry.id)?.data.description && (
-                      <small className="workspace-description">
-                        {sessions.find((session) => session.data.id === entry.id)?.data.description}
-                      </small>
+                    {open?.data.description && (
+                      <small className="workspace-description">{open.data.description}</small>
                     )}
-                    {!entry.publicName &&
-                      !sessions.some((session) => session.data.id === entry.id) && (
-                        <small>Unlock once to reveal and save its public name.</small>
-                      )}
+                    {!entry.publicName && !open && (
+                      <small>Unlock once to reveal and save its public name.</small>
+                    )}
                   </span>
                 </button>
                 {onDelete && (
                   <button
                     className="icon-button saved-delete"
-                    aria-label={`Delete saved workspace ${entry.publicName ?? saved.length - i}`}
+                    aria-label={`Delete saved workspace ${title}`}
                     title={
-                      sessions.some((session) => session.data.id === entry.id)
+                      open
                         ? 'Lock the workspace before deleting its saved copy'
                         : 'Delete saved browser copy'
                     }
-                    disabled={sessions.some((session) => session.data.id === entry.id)}
+                    disabled={!!open}
                     onClick={() => onDelete(entry)}
                   >
                     <Trash2 size={15} />
