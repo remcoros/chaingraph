@@ -37,6 +37,12 @@ export const RELEASE_HELP = `Usage:
 Prepare a draft release PR, resume after merge, push the signed tag, and finish
 the signed GitHub Release. Use abort only for an unmerged preparation.`;
 
+export function parseReleaseVersion(version) {
+  const match = typeof version === 'string' ? SEMVER.exec(version) : null;
+  if (!match || match[4]?.split('.').some((part) => /^0\d+$/.test(part))) return null;
+  return { version, prerelease: Boolean(match[4]) };
+}
+
 export function parseReleaseArgs(args) {
   const positionals = [];
   let dryRun = false;
@@ -53,72 +59,75 @@ export function parseReleaseArgs(args) {
   if (!version || positionals.length !== (abort ? 2 : 1)) {
     throw new Error('Usage: npm run release -- [abort] <X.Y.Z> [--dry-run] [--json]');
   }
-  const match = SEMVER.exec(version);
-  if (!match || match[4]?.split('.').some((part) => /^0\d+$/.test(part))) {
+  const parsed = parseReleaseVersion(version);
+  if (!parsed) {
     throw new Error('Version must be SemVer without a leading v or build metadata.');
   }
   return {
     abort,
     dryRun,
     json,
-    prerelease: Boolean(match[4]),
+    ...parsed,
     tag: `v${version}`,
-    version,
   };
 }
 
-export function prepareChangelog(source, version, date) {
+function releaseHeadingIndex(lines, version) {
   const heading = `## [${version}]`;
-  const matching = source.split('\n').filter((line) => line.startsWith(heading));
-  if (matching.length > 1) {
+  const matches = lines.flatMap((line, index) => (line.startsWith(heading) ? [index] : []));
+  if (matches.length > 1) {
     throw new Error(`CHANGELOG.md must not contain duplicate ${heading} release headings.`);
   }
+  return matches[0] ?? -1;
+}
 
-  const unreleasedHeading = `${heading} - Unreleased`;
-  const datedHeading = `${heading} - ${date}`;
-  let result;
-  if (matching.length === 0) {
-    const generic = source.match(/^## \[Unreleased\]$/gm) ?? [];
-    if (generic.length !== 1) {
+export function validateChangelogEntry(source, version) {
+  const lines = source.split(/\r?\n/);
+  const heading = lines[releaseHeadingIndex(lines, version)];
+  const prefix = `## [${version}] - `;
+  const suffix = heading?.startsWith(prefix) ? heading.slice(prefix.length) : undefined;
+  if (suffix === 'Unreleased' || /^\d{4}-\d{2}-\d{2}$/.test(suffix ?? '')) return suffix;
+  throw new Error(`CHANGELOG.md needs a dated or Unreleased heading for ${version}.`);
+}
+
+export function prepareChangelog(source, version, date) {
+  const newline = source.includes('\r\n') ? '\r\n' : '\n';
+  const lines = source.split(newline);
+  const index = releaseHeadingIndex(lines, version);
+  const heading = `## [${version}]`;
+  const dated = `${heading} - ${date}`;
+  const insertion = ['## [Unreleased]', '', dated];
+  if (index < 0) {
+    const generic = lines.indexOf('## [Unreleased]');
+    if (generic < 0 || generic !== lines.lastIndexOf('## [Unreleased]')) {
       throw new Error(
         `CHANGELOG.md needs one [Unreleased] heading or one ${heading} - Unreleased heading.`,
       );
     }
-    result = source.replace('## [Unreleased]', `## [Unreleased]\n\n${datedHeading}`);
-  } else if (matching[0] === unreleasedHeading) {
-    result = source.replace(unreleasedHeading, `## [Unreleased]\n\n${datedHeading}`);
-  } else if (matching[0] === datedHeading) {
-    result = source;
-  } else {
+    lines.splice(generic, 1, ...insertion);
+  } else if (lines[index] === `${heading} - Unreleased`) {
+    lines.splice(index, 1, ...insertion);
+  } else if (lines[index] !== dated) {
     throw new Error(
-      `${heading} must be marked Unreleased or dated ${date}; found "${matching[0]}".`,
+      `${heading} must be marked Unreleased or dated ${date}; found "${lines[index]}".`,
     );
   }
 
-  const generic = result.match(/^## \[Unreleased\](?:\s+-\s+.*)?$/gm) ?? [];
-  if (generic.length !== 1 || generic[0] !== '## [Unreleased]') {
-    throw new Error('CHANGELOG.md must contain exactly one fresh [Unreleased] heading.');
-  }
-  const notes = extractReleaseNotes(result, version);
-  if (!notes.trim()) throw new Error(`CHANGELOG.md notes for ${version} are empty.`);
-  return { changelog: result, notes };
+  const changelog = lines.join(newline);
+  return { changelog, notes: validatePreparedChangelog(changelog, version).notes };
 }
 
 export function validatePreparedChangelog(source, version) {
-  const escapedVersion = version.replaceAll('.', '\\.');
-  const headings = [
-    ...source.matchAll(new RegExp(`^## \\[${escapedVersion}\\] - (\\d{4}-\\d{2}-\\d{2})$`, 'gm')),
-  ];
-  if (headings.length !== 1) {
+  const date = validateChangelogEntry(source, version);
+  if (date === 'Unreleased') {
     throw new Error(`CHANGELOG.md must contain exactly one dated [${version}] release heading.`);
   }
-  const date = headings[0][1];
   const timestamp = Date.parse(`${date}T00:00:00.000Z`);
   if (Number.isNaN(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== date) {
     throw new Error(`CHANGELOG.md has an invalid UTC release date: ${date}.`);
   }
-  const unreleased = source.match(/^## \[Unreleased\]$/gm) ?? [];
-  if (unreleased.length !== 1) {
+  const unreleased = source.split(/\r?\n/).filter((line) => line.startsWith('## [Unreleased]'));
+  if (unreleased.length !== 1 || unreleased[0] !== '## [Unreleased]') {
     throw new Error('CHANGELOG.md must contain exactly one fresh [Unreleased] heading.');
   }
   const notes = extractReleaseNotes(source, version);
@@ -127,8 +136,8 @@ export function validatePreparedChangelog(source, version) {
 }
 
 export function extractReleaseNotes(changelog, version) {
-  const lines = changelog.split('\n');
-  const start = lines.findIndex((line) => line.startsWith(`## [${version}]`));
+  const lines = changelog.split(/\r?\n/);
+  const start = releaseHeadingIndex(lines, version);
   if (start < 0) throw new Error(`CHANGELOG.md has no entry for ${version}.`);
   let end = lines.findIndex((line, index) => index > start && line.startsWith('## ['));
   if (end < 0) end = lines.length;
@@ -202,13 +211,23 @@ function utcDate(now) {
   return now.toISOString().slice(0, 10);
 }
 
-function changedPaths(porcelain) {
-  if (!porcelain) return [];
-  return porcelain.split('\n').flatMap((line) => {
-    const path = line.slice(3);
-    const rename = path.lastIndexOf(' -> ');
-    return rename >= 0 ? [path.slice(0, rename), path.slice(rename + 4)] : [path];
-  });
+function changedPaths(runtime) {
+  return rawOutput(runtime, 'git', [
+    'status',
+    '--porcelain=v1',
+    '--no-renames',
+    '--untracked-files=all',
+    '-z',
+  ])
+    .split('\0')
+    .filter(Boolean)
+    .map((entry) => entry.slice(3));
+}
+
+function comparedPaths(runtime, comparison) {
+  return rawOutput(runtime, 'git', ['diff', '--name-only', '--no-renames', '-z', comparison])
+    .split('\0')
+    .filter(Boolean);
 }
 
 function assertAllowedPaths(paths) {
@@ -304,6 +323,11 @@ function remoteBranchExists(runtime, branch) {
   return Boolean(remoteRefOid(runtime, `refs/heads/${branch}`));
 }
 
+function localBranchOid(runtime, branch) {
+  const ref = `refs/heads/${branch}`;
+  return gitRefExists(runtime, ref) ? output(runtime, 'git', ['rev-parse', ref]) : null;
+}
+
 function remoteTagExists(runtime, tag) {
   return Boolean(remoteRefOid(runtime, `refs/tags/${tag}`));
 }
@@ -387,10 +411,10 @@ function getPullRequest(runtime, branch) {
       '--limit',
       '20',
       '--json',
-      'number,state,isDraft,mergedAt,headRefName,headRefOid,baseRefName,mergeCommit,url',
+      'number,state,isDraft,mergedAt,headRefName,headRefOid,baseRefName,mergeCommit,url,isCrossRepository',
     ]),
     'gh pr list',
-  );
+  ).filter((pull) => pull.isCrossRepository === false);
   if (pulls.length > 1) throw new Error(`More than one pull request uses ${branch}.`);
   return pulls[0] ?? null;
 }
@@ -414,9 +438,20 @@ function assertPullRequest(runtime, pull, branch, defaultBranch) {
   if (pull.headRefName !== branch || pull.baseRefName !== defaultBranch) {
     throw new Error('The release pull request has an unexpected head or base branch.');
   }
-  const paths = ghOutput(runtime, ['pr', 'diff', String(pull.number), '--name-only'])
-    .split('\n')
-    .filter(Boolean);
+  const pages = parseJson(
+    output(runtime, 'gh', [
+      'api',
+      `repos/${RELEASE_CONFIG.repository}/pulls/${pull.number}/files`,
+      '--paginate',
+      '--slurp',
+    ]),
+    'GitHub pull request files',
+  );
+  const paths = pages
+    .flat()
+    .flatMap((file) =>
+      file.status === 'renamed' ? [file.filename, file.previous_filename] : [file.filename],
+    );
   assertAllowedPaths(paths);
   if (!paths.includes('CHANGELOG.md')) {
     throw new Error('The release pull request does not change CHANGELOG.md.');
@@ -459,15 +494,9 @@ async function validatePreparedTree(runtime, options) {
   return validatePreparedChangelog(changelog, options.version);
 }
 
-function validatePreparedCommit(runtime, options, commit) {
-  const pkg = parseJson(
-    output(runtime, 'git', ['show', `${commit}:package.json`]),
-    'release package.json',
-  );
-  const lock = parseJson(
-    output(runtime, 'git', ['show', `${commit}:package-lock.json`]),
-    'release package-lock.json',
-  );
+function validatePreparedFiles(options, read) {
+  const pkg = parseJson(read('package.json'), 'release package.json');
+  const lock = parseJson(read('package-lock.json'), 'release package-lock.json');
   if (
     pkg.version !== options.version ||
     lock.version !== options.version ||
@@ -475,8 +504,28 @@ function validatePreparedCommit(runtime, options, commit) {
   ) {
     throw new Error('The release PR package and lockfile versions do not match.');
   }
-  const changelog = output(runtime, 'git', ['show', `${commit}:CHANGELOG.md`]);
-  return validatePreparedChangelog(changelog, options.version);
+  return validatePreparedChangelog(read('CHANGELOG.md'), options.version);
+}
+
+function validatePreparedCommit(runtime, options, commit) {
+  return validatePreparedFiles(options, (file) =>
+    rawOutput(runtime, 'git', ['show', `${commit}:${file}`]),
+  );
+}
+
+function validateRemotePreparation(runtime, options, commit) {
+  return validatePreparedFiles(options, (file) =>
+    rawOutput(runtime, 'gh', [
+      'api',
+      `repos/${RELEASE_CONFIG.repository}/contents/${file}`,
+      '--method',
+      'GET',
+      '--field',
+      `ref=${commit}`,
+      '--header',
+      'Accept: application/vnd.github.raw+json',
+    ]),
+  );
 }
 
 function warnStaleDate(runtime, reporter, prepared) {
@@ -562,15 +611,13 @@ async function preparePullRequest(runtime, options, reporter, repository) {
     }
     await writeFile(join(runtime.cwd, 'CHANGELOG.md'), prepared.changelog);
   } else if (current === branch) {
-    const existingPaths = changedPaths(
-      output(runtime, 'git', ['status', '--porcelain=v1', '--untracked-files=all']),
-    );
-    assertAllowedPaths(existingPaths);
+    assertAllowedPaths(changedPaths(runtime));
     const base = output(runtime, 'git', ['merge-base', branch, remoteHead]);
     const branchCommit = output(runtime, 'git', ['rev-parse', branch]);
     if (base !== branchCommit && base !== remoteHead) {
       throw new Error(`${branch} is not based on the expected default-branch history.`);
     }
+    assertAllowedPaths(comparedPaths(runtime, `${remoteHead}...${branchCommit}`));
     const changelog = await readFile(join(runtime.cwd, 'CHANGELOG.md'), 'utf8');
     notes = validatePreparedChangelog(changelog, options.version).notes;
     reporter.add('plan', `Resume release preparation on ${branch}.`);
@@ -593,13 +640,10 @@ async function preparePullRequest(runtime, options, reporter, repository) {
 
   await runPreparationGates(runtime, options, reporter);
 
-  const porcelain = output(runtime, 'git', ['status', '--porcelain=v1', '--untracked-files=all']);
-  const paths = changedPaths(porcelain);
+  const paths = changedPaths(runtime);
   assertAllowedPaths(paths);
   await validatePreparedTree(runtime, options);
-  const committedPaths = output(runtime, 'git', ['diff', '--name-only', `${remoteHead}...HEAD`])
-    .split('\n')
-    .filter(Boolean);
+  const committedPaths = comparedPaths(runtime, `${remoteHead}...HEAD`);
   assertAllowedPaths(committedPaths);
   if (![...paths, ...committedPaths].includes('CHANGELOG.md')) {
     throw new Error('Release preparation does not change CHANGELOG.md.');
@@ -737,6 +781,10 @@ async function requireSuccessfulCheck(runtime, options, reporter, commit, defaul
         inherit: !options.json,
       });
       check = findCheckRun(runtime, commit, defaultBranch);
+      if (!check) {
+        reporter.add('waiting', 'The Check run is not visible yet. Re-run after it appears.');
+        return false;
+      }
     } else {
       reporter.add('waiting', `Check must complete successfully before tagging: ${check.url}`);
       return false;
@@ -775,6 +823,7 @@ async function createOrPushTag(runtime, options, reporter, commit) {
   const localTag = gitRefExists(runtime, `refs/tags/${options.tag}`);
   const remoteTag = remoteTagExists(runtime, options.tag);
   if (remoteTag && !localTag) {
+    if (options.dryRun) return false;
     run(runtime, 'git', ['fetch', 'origin', `refs/tags/${options.tag}:refs/tags/${options.tag}`]);
   }
   if (localTag || remoteTag) {
@@ -888,10 +937,10 @@ export async function waitForReleaseDraft(runtime, options, reporter, commit) {
       await pause(runtime, RELEASE_CONFIG.releasePollIntervalMs);
     }
   }
-  if (workflow.status !== 'completed') {
+  if (workflow?.status !== 'completed') {
     reporter.add(
       'waiting',
-      'The watcher finished but GitHub still reports the workflow as running. It is safe to re-run the command later.',
+      'The watcher finished but GitHub has not reported completion. It is safe to re-run the command later.',
     );
     return null;
   }
@@ -1076,8 +1125,8 @@ async function finishRelease(runtime, options, reporter, commit) {
 async function resumeRelease(runtime, options, reporter, repository, pull) {
   const branch = `${RELEASE_CONFIG.branchPrefix}${options.tag}`;
   assertPullRequest(runtime, pull, branch, repository.defaultBranch);
-  const pullPrepared = validatePreparedCommit(runtime, options, pull.headRefOid);
   if (!pull.mergedAt) {
+    const pullPrepared = validateRemotePreparation(runtime, options, pull.headRefOid);
     warnStaleDate(runtime, reporter, pullPrepared);
     if (pull.state === 'CLOSED') {
       const result = reporter.finish('pull-request-closed', {
@@ -1103,6 +1152,23 @@ async function resumeRelease(runtime, options, reporter, repository, pull) {
 
   const localTag = gitRefExists(runtime, `refs/tags/${options.tag}`);
   const remoteTag = remoteTagExists(runtime, options.tag);
+  if (remoteTag && options.dryRun) {
+    if (localTag) {
+      verifyTagSignature(runtime, options.tag);
+      const commit = output(runtime, 'git', ['rev-parse', `${options.tag}^{commit}`]);
+      if (pull.mergeCommit?.oid !== commit) {
+        throw new Error('The release tag does not target the release PR merge commit.');
+      }
+      verifyRemoteTagMatchesLocal(runtime, options.tag);
+    }
+    reporter.add('plan', `Verify ${options.tag}, then inspect or resume the signed release.`);
+    const result = reporter.finish('dry-run', {
+      commit: pull.mergeCommit?.oid,
+      next: 'Run without --dry-run to continue from the remote tag.',
+    });
+    await writeStatus(runtime, options, result);
+    return 0;
+  }
   if (remoteTag && !localTag) {
     run(runtime, 'git', ['fetch', 'origin', `refs/tags/${options.tag}:refs/tags/${options.tag}`]);
   }
@@ -1243,12 +1309,12 @@ async function abortRelease(runtime, options, reporter, repository) {
   }
   if (pull) assertPullRequest(runtime, pull, branch, repository.defaultBranch);
 
-  const local = gitRefExists(runtime, `refs/heads/${branch}`);
+  const localCommit = localBranchOid(runtime, branch);
   const remoteBranchOid = remoteRefOid(runtime, `refs/heads/${branch}`);
   const remote = Boolean(remoteBranchOid);
   const remoteDefaultOid = remoteRefOid(runtime, `refs/heads/${repository.defaultBranch}`);
   if (!remoteDefaultOid) throw new Error('The remote default branch was not found.');
-  if (!pull && !local && !remote) {
+  if (!pull && !localCommit && !remote) {
     const result = reporter.finish('already-aborted', {
       branch,
       next: 'No unmerged release preparation remains.',
@@ -1261,28 +1327,27 @@ async function abortRelease(runtime, options, reporter, repository) {
       throw new Error('The open release PR has no matching remote branch.');
     }
   }
-  if (local && remote) {
-    const localCommit = output(runtime, 'git', ['rev-parse', branch]);
-    const remoteCommit = remoteBranchOid;
-    if (localCommit !== remoteCommit) {
-      throw new Error('The local release branch has commits not present on its remote branch.');
-    }
-  } else if (local && !remote) {
-    const localCommit = output(runtime, 'git', ['rev-parse', branch]);
-    if (!pull || pull.state !== 'CLOSED' || pull.headRefOid !== localCommit) {
-      throw new Error('The local release branch cannot be proven to have existed on the remote.');
+  if (localCommit && remote && localCommit !== remoteBranchOid) {
+    throw new Error('The local release branch has commits not present on its remote branch.');
+  }
+  if (localCommit && !remote && (pull?.state !== 'CLOSED' || pull.headRefOid !== localCommit)) {
+    throw new Error('The local release branch cannot be proven to have existed on the remote.');
+  }
+  if (options.dryRun) {
+    for (const oid of [remoteDefaultOid, remoteBranchOid].filter(Boolean)) {
+      const localObject = run(runtime, 'git', ['cat-file', '-e', `${oid}^{commit}`], {
+        allowFailure: true,
+      });
+      if (localObject.status !== 0) {
+        throw new Error(
+          'Abort preview needs the current remote commits for its safety checks. Run git fetch --prune origin, then retry the preview.',
+        );
+      }
     }
   }
-  const comparison = remote ? remoteBranchOid : branch;
-  if (local || remote) {
-    const paths = output(runtime, 'git', [
-      'diff',
-      '--name-only',
-      `${remoteDefaultOid}...${comparison}`,
-    ])
-      .split('\n')
-      .filter(Boolean);
-    assertAllowedPaths(paths);
+  const comparison = remoteBranchOid ?? localCommit;
+  if (comparison) {
+    assertAllowedPaths(comparedPaths(runtime, `${remoteDefaultOid}...${comparison}`));
   }
   if (gitRefExists(runtime, `refs/heads/${repository.defaultBranch}`)) {
     const canFastForward = run(
@@ -1303,9 +1368,9 @@ async function abortRelease(runtime, options, reporter, repository) {
     [
       `Abort ${options.tag}:`,
       pull?.state === 'OPEN' ? `- close ${pull.url}` : '- no open PR to close',
-      remote ? `- delete origin/${branch}` : '- remote branch already absent',
       `- switch to and fast-forward ${repository.defaultBranch}`,
-      local ? `- delete local ${branch}` : '- local branch already absent',
+      localCommit ? `- delete local ${branch}` : '- local branch already absent',
+      remote ? `- delete origin/${branch}` : '- remote branch already absent',
       '- preserve ignored release artifacts',
     ].join('\n'),
   );
@@ -1332,13 +1397,24 @@ async function abortRelease(runtime, options, reporter, repository) {
     return 0;
   }
 
+  assertClean(runtime);
+  const currentPull = getPullRequest(runtime, branch);
+  if (
+    currentPull?.number !== pull?.number ||
+    currentPull?.state !== pull?.state ||
+    currentPull?.headRefOid !== pull?.headRefOid ||
+    currentPull?.mergedAt ||
+    localBranchOid(runtime, branch) !== localCommit ||
+    remoteRefOid(runtime, `refs/heads/${branch}`) !== remoteBranchOid ||
+    gitRefExists(runtime, `refs/tags/${options.tag}`) ||
+    remoteTagExists(runtime, options.tag) ||
+    getRelease(runtime, options.tag)
+  ) {
+    throw new Error('The release preparation changed during confirmation. Re-run to review it.');
+  }
+  if (currentPull) assertPullRequest(runtime, currentPull, branch, repository.defaultBranch);
   if (pull?.state === 'OPEN') {
     runGh(runtime, ['pr', 'close', String(pull.number)], {
-      inherit: !options.json,
-    });
-  }
-  if (remoteBranchExists(runtime, branch)) {
-    run(runtime, 'git', ['push', 'origin', '--delete', branch], {
       inherit: !options.json,
     });
   }
@@ -1347,8 +1423,22 @@ async function abortRelease(runtime, options, reporter, repository) {
     run(runtime, 'git', ['switch', repository.defaultBranch]);
   }
   run(runtime, 'git', ['merge', '--ff-only', `origin/${repository.defaultBranch}`]);
-  if (gitRefExists(runtime, `refs/heads/${branch}`)) {
+  if (localBranchOid(runtime, branch) !== localCommit) {
+    throw new Error('The local release branch changed. Re-run to review it.');
+  }
+  if (localCommit) {
     run(runtime, 'git', ['branch', '-D', branch]);
+  }
+  if (remoteBranchOid) {
+    const ref = `refs/heads/${branch}`;
+    run(
+      runtime,
+      'git',
+      ['push', `--force-with-lease=${ref}:${remoteBranchOid}`, 'origin', `:${ref}`],
+      {
+        inherit: !options.json,
+      },
+    );
   }
   const remainingPull = getPullRequest(runtime, branch);
   if (
