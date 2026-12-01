@@ -116,6 +116,12 @@ export type AddressObservations = Pick<
   'addressHistories' | 'addressBalances' | 'addressUtxos'
 >;
 
+const addressObservationSchemas = {
+  addressHistories: addressHistorySchema,
+  addressBalances: addressBalanceSchema,
+  addressUtxos: addressUtxoObservationSchema,
+};
+
 interface Inputs {
   /** Transient admission from App connection policy, never a document restriction. */
   allowNetwork?: boolean;
@@ -222,22 +228,22 @@ export function createChainDataAcquisition({
       if (accept && !accept(current)) return current;
       let data = current.chainData;
       for (const kind of ['addressHistories', 'addressBalances', 'addressUtxos'] as const) {
+        const previousMap = current.chainData[kind];
+        let nextMap = previousMap;
         for (const [address, observation] of Object.entries(observations[kind] ?? {})) {
           addressToScriptHash(address, current.network);
-          const schema =
-            kind === 'addressHistories'
-              ? addressHistorySchema
-              : kind === 'addressBalances'
-                ? addressBalanceSchema
-                : addressUtxoObservationSchema;
-          schema.parse(observation);
+          addressObservationSchemas[kind].parse(observation);
           if ('network' in observation && observation.network !== current.network)
             throw new Error('Address observation belongs to a different network.');
-          const previous = current.chainData[kind]?.[address];
+          const previous = previousMap?.[address];
           if (previous && fetchScope!.isOlderDataObservation(observation, previous)) continue;
-          if (data === current.chainData) data = { ...data };
+          if (nextMap === previousMap) nextMap = { ...previousMap };
           // Each map retains its own observation shape; validation above checks that shape.
-          Object.assign(data, { [kind]: { ...data[kind], [address]: observation } });
+          Object.assign(nextMap!, { [address]: observation });
+        }
+        if (nextMap !== previousMap) {
+          if (data === current.chainData) data = { ...data };
+          Object.assign(data, { [kind]: nextMap });
         }
       }
       accepted = true;
@@ -309,6 +315,7 @@ export function createChainDataAcquisition({
     } catch (error) {
       throw publicationFailed ? publicationError : error;
     } finally {
+      publicationController.abort();
       if (timer) clearTimeout(timer);
       if (!publicationFailed) flush();
     }
@@ -328,27 +335,18 @@ export function createChainDataAcquisition({
       const promoted = options.contextIds
         ? promoteInputContext(current, promotionIds)
         : clearContextProvenance(current, promotionIds);
-      const merged = !transactions.length
-        ? promoted
-        : {
-            ...promoted,
-            chainData: {
-              ...promoted.chainData,
-              transactions: {
-                ...promoted.chainData.transactions,
-                ...Object.fromEntries(
-                  transactions.map((transaction) => [
-                    transaction.txid,
-                    mergeTransactionObservations(
-                      promoted.chainData.transactions[transaction.txid],
-                      transaction,
-                      current.network,
-                    ),
-                  ]),
-                ),
-              },
-            },
-          };
+      let merged = promoted;
+      if (transactions.length) {
+        const records = { ...promoted.chainData.transactions };
+        for (const transaction of transactions) {
+          records[transaction.txid] = mergeTransactionObservations(
+            records[transaction.txid],
+            transaction,
+            current.network,
+          );
+        }
+        merged = { ...promoted, chainData: { ...promoted.chainData, transactions: records } };
+      }
       return options.contextIds ? markContextTransactions(merged, options.contextIds) : merged;
     }, false);
     return accepted;

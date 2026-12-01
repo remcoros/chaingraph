@@ -46,13 +46,19 @@ function fixture() {
         }),
     ),
   );
-  const reply = (index: number, confirmations: number, enrich = false) =>
+  const reply = (
+    index: number,
+    confirmations: number,
+    enrich = false,
+    sizes?: { size: number; vsize: number },
+  ) =>
     pending[index](
       new Response(
         JSON.stringify({
           result: {
             ...transaction,
             confirmations,
+            ...sizes,
             ...(enrich && {
               vin: [{ ...transaction.vin[0], prevout: { value: 2, scriptPubKey: { hex: '51' } } }],
             }),
@@ -209,6 +215,40 @@ describe('fresh transaction observation acceptance', () => {
     expect(f.current().chainData.addressHistories?.[RECEIVE_ADDRESS]).toBeUndefined();
   });
 
+  it('keeps compatible detail across two watched addresses that discover the same transaction', async () => {
+    const f = fixture();
+    f.session.edit((current) => ({
+      ...current,
+      chainData: { ...current.chainData, watchedAddresses: [RECEIVE_ADDRESS, SECOND_ADDRESS] },
+    }));
+    const discovered = 'c'.repeat(64);
+    const transaction = {
+      txid: discovered,
+      vin: [{ txid: 'd'.repeat(64), vout: 0 }],
+      vout: [{ n: 0, value: 1, scriptPubKey: { hex: '51' } }],
+    };
+    const prevout = { value: 2, scriptPubKey: { hex: '51' } };
+    const pending = f.acquisition.observe.watchedAddresses([RECEIVE_ADDRESS, SECOND_ADDRESS]);
+    const respond = async (index: number, result: unknown) => {
+      await vi.waitFor(() => expect(f.pending[index]).toBeDefined());
+      f.pending[index](Response.json({ result }));
+    };
+    await respond(0, [{ tx_hash: discovered, height: 100 }]);
+    await respond(1, {
+      ...transaction,
+      vin: [{ ...transaction.vin[0], prevout }],
+      confirmations: 2,
+    });
+    await respond(2, [{ tx_hash: discovered, height: 101 }]);
+    await respond(3, { ...transaction, confirmations: 3 });
+    await pending;
+    expect(f.current().chainData.transactions[discovered]).toMatchObject({
+      vin: [{ ...transaction.vin[0], prevout }],
+      status: { kind: 'confirmed', blockHeight: 101 },
+    });
+    expect(Object.keys(f.current().chainData.addressHistories!)).toHaveLength(2);
+  });
+
   it.each(['close', 'replace'] as const)(
     'rejects a wallet scan after its session or binding changes: %s',
     async (change) => {
@@ -245,7 +285,7 @@ describe('fresh transaction observation acceptance', () => {
     const older = f.acquisition.observe.refreshTransaction(txid);
     const newer = f.acquisition.observe.refreshTransaction(txid);
     await vi.waitFor(() => expect(f.pending).toHaveLength(2));
-    f.reply(1, 3);
+    f.reply(1, 3, false, { size: 180, vsize: 110 });
     expect(await newer).toBe(true);
     const newestStatus = f.current().chainData.transactions[txid].status;
     f.reply(0, 2, true);
@@ -258,6 +298,7 @@ describe('fresh transaction observation acceptance', () => {
       observation: { source: 'core', observedAt: expect.any(String) },
     });
     expect(current.chainData.transactions[txid].vin[0].prevout?.value).toBe(2);
+    expect(current.chainData.transactions[txid]).toMatchObject({ size: 180, vsize: 110 });
     expect(current.view.inputContext).toEqual(f.workspace.view.inputContext);
     expect(f.store.getUnlocked(current.id)!.history).toHaveLength(0);
     const restored = parseWorkspace(current);
