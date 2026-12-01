@@ -6,6 +6,7 @@ import { CURRENT_WORKSPACE_VERSION, type Workspace } from '../../workspace';
 import {
   decryptWorkspace,
   encryptWorkspace,
+  MAX_ENCRYPTED_FILE_BYTES,
   type EncryptedEnvelope,
 } from '../Codec/encryptedEnvelope';
 import { decryptAndValidateWorkspace, validateAndEncryptWorkspace } from '../Codec/workspaceCodec';
@@ -283,5 +284,33 @@ describe('workspace format at persistence and import boundaries', () => {
     });
     expect(JSON.stringify(postMessage.mock.calls)).not.toContain(password);
     expect(JSON.stringify(postMessage.mock.calls)).not.toContain('private invalid version');
+    const invalidRecord = legacyEnvelope({
+      ...workspace,
+      chainData: {
+        ...workspace.chainData,
+        transactions: { 'private-fixture-key': true },
+      },
+    });
+    for (const [id, input, code] of [
+      ['invalid-record', invalidRecord, 'validation'],
+      ['truncated', new Blob(['{"private-fixture-key":']), 'invalid-envelope'],
+      [
+        'oversized',
+        new (class extends Blob {
+          override get size() {
+            return MAX_ENCRYPTED_FILE_BYTES + 1;
+          }
+        })(),
+        'encrypted-file-limit',
+      ],
+    ]) {
+      await handle({ data: { type: 'decrypt-workspace', id, input, password } } as MessageEvent);
+      expect(postMessage).toHaveBeenLastCalledWith({
+        type: 'workspace-operation-failed',
+        id,
+        code,
+      });
+    }
+    expect(JSON.stringify(postMessage.mock.calls)).not.toContain('private-fixture-key');
   });
 });

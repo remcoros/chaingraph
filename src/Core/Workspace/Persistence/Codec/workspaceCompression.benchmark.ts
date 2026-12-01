@@ -68,9 +68,9 @@ async function legacyEncrypt(
   workspace: Workspace,
   timings: WorkspaceCryptoTimings,
 ): Promise<LegacyEnvelope> {
-  let start = now();
   assert(password.length >= 8 && password.length <= 1024);
   encoder.encode(password).fill(0);
+  let start = now();
   const json = JSON.stringify(workspace);
   assert(json !== undefined && json.length <= MAX_WORKSPACE_BYTES);
   const plaintext = encoder.encode(json);
@@ -264,36 +264,42 @@ async function compareNativeCodecs(name: string, workspace: Workspace) {
     name: `${name}-native-codecs`,
     jsonBytes: bytes.length,
   };
-  for (const codec of nativeBrotli ? ['gzip', 'brotli'] : ['gzip']) {
-    const compression: number[] = [];
-    const decompression: number[] = [];
-    let encodedBytes = 0;
-    for (let round = -1; round < rounds; round++) {
+  const codecs = nativeBrotli ? (['gzip', 'brotli'] as const) : (['gzip'] as const);
+  const samples: {
+    codec: (typeof codecs)[number];
+    compression: number[];
+    decompression: number[];
+    encodedBytes: number;
+  }[] = codecs.map((codec) => ({ codec, compression: [], decompression: [], encodedBytes: 0 }));
+  for (let round = -1; round < rounds; round++) {
+    const order = round % 2 === 0 ? samples : samples.slice().reverse();
+    for (const sample of order) {
+      const codec = sample.codec as CompressionFormat;
       let start = now();
       const encoded = await readBoundedStream(
-        new Blob([bytes]).stream().pipeThrough(new CompressionStream(codec as CompressionFormat)),
+        new Blob([bytes]).stream().pipeThrough(new CompressionStream(codec)),
         MAX_WORKSPACE_BYTES,
       );
       const compressMs = now() - start;
       start = now();
       const restored = await readBoundedStream(
-        new Blob([encoded])
-          .stream()
-          .pipeThrough(new DecompressionStream(codec as CompressionFormat)),
+        new Blob([encoded]).stream().pipeThrough(new DecompressionStream(codec)),
         MAX_WORKSPACE_BYTES,
       );
       const decompressMs = now() - start;
       assert(isDeepStrictEqual(restored, bytes), 'Codec round trip mismatch.');
-      encodedBytes = encoded.length;
+      sample.encodedBytes = encoded.length;
       if (round >= 0) {
-        compression.push(compressMs);
-        decompression.push(decompressMs);
+        sample.compression.push(compressMs);
+        sample.decompression.push(decompressMs);
       }
     }
-    result[codec] = {
-      encodedBytes,
-      compressionMs: Number(median(compression).toFixed(2)),
-      decompressionMs: Number(median(decompression).toFixed(2)),
+  }
+  for (const sample of samples) {
+    result[sample.codec] = {
+      encodedBytes: sample.encodedBytes,
+      compressionMs: Number(median(sample.compression).toFixed(2)),
+      decompressionMs: Number(median(sample.decompression).toFixed(2)),
     };
   }
   return result;

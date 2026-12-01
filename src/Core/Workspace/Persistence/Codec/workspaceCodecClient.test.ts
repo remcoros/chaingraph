@@ -107,6 +107,14 @@ describe('browser encrypted-save worker lifecycle', () => {
       'could not start',
     );
   });
+  it('reports unavailable Web Crypto before starting a workspace worker', async () => {
+    setup();
+    vi.stubGlobal('crypto', {});
+    await expect(
+      encryptWorkspaceOffThread(workspace, 'public fixture password'),
+    ).rejects.toMatchObject({ code: 'crypto-unavailable' });
+    expect(FakeWorker.instances).toHaveLength(0);
+  });
   it('rejects a mismatched response and terminates it', async () => {
     setup();
     const pending = encryptWorkspaceOffThread(workspace, 'public fixture password');
@@ -213,23 +221,24 @@ describe('browser workspace read worker lifecycle', () => {
     }
   });
 
-  it('shows a validation path without worker error text', async () => {
+  it('keeps private record keys and worker error text out of validation failures', async () => {
     setup();
     const result = decryptWorkspaceOffThread(envelope, 'public fixture password');
-    const rejected = expect(result).rejects.toThrow(
-      'Validation issue at wallets.definitions.0.lastActivity.addedTransactionCount',
-    );
+    const rejected = result.catch((error: Error) => error);
     const worker = await latest();
     worker.onmessage?.({
       data: {
         type: 'workspace-operation-failed',
         id: worker.request!.id,
         code: 'validation',
-        detail: 'wallets.definitions.0.lastActivity.addedTransactionCount',
+        detail: 'chainData.addressHistories.private-fixture-key',
         message: 'private parser text',
       },
     } as MessageEvent);
-    await rejected;
+    const error = await rejected;
+    expect(error).toMatchObject({ code: 'validation' });
+    expect(String(error)).not.toContain('private-fixture-key');
+    expect(String(error)).not.toContain('private parser text');
   });
 
   it('times out a stalled read and terminates the worker', async () => {

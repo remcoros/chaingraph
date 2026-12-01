@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { base64 } from '@scure/base';
@@ -39,6 +40,14 @@ describe('encrypted workspace boundary', () => {
         decryptWorkspace({ ...envelope, [field]: base64.encode(bytes) }, password),
       ).rejects.toThrow('Unable to unlock');
     }
+  });
+
+  it('uses the captured envelope header throughout asynchronous authentication', async () => {
+    const envelope = await encryptWorkspace(data, password);
+    if (envelope.version !== 2) throw new Error('Expected the current encrypted format.');
+    const opened = decryptWorkspace(envelope, password);
+    envelope.compression = envelope.compression === 'none' ? 'gzip' : 'none';
+    await expect(opened).resolves.toEqual(data);
   });
 
   it('rejects unsupported versions and arbitrary KDF work before deriving keys', async () => {
@@ -86,9 +95,18 @@ describe('encrypted workspace boundary', () => {
     await expect(encryptWorkspace(undefined, password)).rejects.toThrow('JSON');
   });
 
+  it('rejects alternate encodings with nonzero unused base64 padding bits', async () => {
+    const envelope = await encryptWorkspace(data, password);
+    const noncanonicalSalt = 'A'.repeat(21) + 'B==';
+    await expect(
+      decryptWorkspace({ ...envelope, salt: noncanonicalSalt }, password),
+    ).rejects.toMatchObject({ code: 'invalid-envelope' });
+  });
+
   it('handles a substantial payload without recursive base64 validation limits', async () => {
-    const large = { notes: 'payload'.repeat(150000) };
+    const large = { notes: randomBytes(800_000).toString('base64') };
     const envelope = await encryptWorkspace(large, password);
+    expect(envelope.ciphertext.length).toBeGreaterThan(1_000_000);
     expect(await decryptWorkspace(envelope, password)).toEqual(large);
   });
 
@@ -182,11 +200,14 @@ describe('versioned workspace compression', () => {
     await expect(decryptWorkspace({ ...legacyShape, version: 1 }, password)).rejects.toMatchObject({
       code: 'unlock-failed',
     });
+    const deriveKey = vi.spyOn(crypto.subtle, 'deriveKey');
     for (const compression of ['brotli', 'deflate', 1, null, undefined]) {
       await expect(decryptWorkspace({ ...envelope, compression }, password)).rejects.toMatchObject({
         code: 'unsupported-format',
       });
     }
+    expect(deriveKey).not.toHaveBeenCalled();
+    deriveKey.mockRestore();
   });
 
   it('authenticates before attempting to construct a decompressor', async () => {
@@ -214,6 +235,7 @@ describe('versioned workspace compression', () => {
       code: 'compression-unavailable',
     });
     expect(await decryptWorkspace(raw, password)).toEqual(data);
+    vi.unstubAllGlobals();
     vi.stubGlobal('DecompressionStream', undefined);
     await expect(encryptWorkspace(data, password)).rejects.toMatchObject({
       code: 'compression-unavailable',

@@ -1,11 +1,7 @@
 import { CURRENT_WORKSPACE_VERSION, type Workspace } from '../../workspace';
 import { MAX_ENCRYPTED_FILE_BYTES, type EncryptedEnvelope } from './encryptedEnvelope';
 import { decryptAndValidateWorkspace, validateAndEncryptWorkspace } from './workspaceCodec';
-import {
-  operationError,
-  operationErrorCode,
-  operationErrorDetail,
-} from '../workspacePersistenceError';
+import { operationError, operationErrorCode } from '../workspacePersistenceError';
 
 const JOB_TIMEOUT_MS = 120_000;
 let pending: Promise<unknown> = Promise.resolve();
@@ -14,10 +10,17 @@ type Request =
   | { type: 'decrypt-workspace'; input: unknown; password: string };
 
 function workerJob(request: Request, signal?: AbortSignal): Promise<EncryptedEnvelope | Workspace> {
+  const type = request.type;
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
+    if (!globalThis.crypto?.subtle) {
+      reject(operationError('crypto-unavailable'));
+      return;
+    }
     let worker: Worker;
+    let id: string;
     try {
+      id = crypto.randomUUID();
       worker = new Worker(new URL('./workspaceCodec.worker.ts', import.meta.url), {
         type: 'module',
         name: 'chaingraph-workspace-codec',
@@ -26,7 +29,6 @@ function workerJob(request: Request, signal?: AbortSignal): Promise<EncryptedEnv
       reject(operationError('worker-start'));
       return;
     }
-    const id = crypto.randomUUID();
     let settled = false;
     const finish = (error?: unknown, value?: EncryptedEnvelope | Workspace) => {
       if (settled) return;
@@ -37,8 +39,8 @@ function workerJob(request: Request, signal?: AbortSignal): Promise<EncryptedEnv
       worker.onerror = null;
       worker.onmessageerror = null;
       worker.terminate();
-      if (error) reject(error);
-      else resolve(value!);
+      if (value !== undefined) resolve(value);
+      else reject(error);
     };
     const abort = () => finish(signal!.reason);
     const timer = setTimeout(() => finish(operationError('worker-timeout')), JOB_TIMEOUT_MS);
@@ -55,10 +57,10 @@ function workerJob(request: Request, signal?: AbortSignal): Promise<EncryptedEnv
         return;
       }
       if (result.type === 'workspace-operation-failed') {
-        finish(operationError(result.code, result.detail));
+        finish(operationError(result.code));
         return;
       }
-      if (request.type === 'encrypt-workspace') {
+      if (type === 'encrypt-workspace') {
         const envelope = result.envelope as EncryptedEnvelope | undefined;
         if (
           result.type !== 'workspace-encrypted' ||
@@ -101,10 +103,17 @@ function workerJob(request: Request, signal?: AbortSignal): Promise<EncryptedEnv
 }
 
 /** Cancel queued callers promptly as well as terminating active jobs. */
-function abortable<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
+function abortable<T>(
+  operation: Promise<T>,
+  signal: AbortSignal | undefined,
+  discard: () => void,
+): Promise<T> {
   if (!signal) return operation;
   return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
+    const abort = () => {
+      discard();
+      reject(signal.reason);
+    };
     if (signal.aborted) abort();
     else signal.addEventListener('abort', abort, { once: true });
     operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
@@ -112,13 +121,20 @@ function abortable<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 /** One validation/crypto worker at a time, sharing save gesture deferral and read cancellation. */
-function enqueue(request: Request, beforeStart?: () => Promise<void>, signal?: AbortSignal) {
+function enqueue(
+  queued: Request | undefined,
+  beforeStart?: () => Promise<void>,
+  signal?: AbortSignal,
+) {
   const operation = pending
     .catch(() => {})
     .then(async () => {
       signal?.throwIfAborted();
       await beforeStart?.();
       signal?.throwIfAborted();
+      // Only cancellation can clear a queued request before it is dispatched.
+      const request = queued!;
+      queued = undefined;
       if (typeof window === 'undefined') {
         try {
           const result =
@@ -129,7 +145,7 @@ function enqueue(request: Request, beforeStart?: () => Promise<void>, signal?: A
           return result;
         } catch (error) {
           signal?.throwIfAborted();
-          throw operationError(operationErrorCode(error), operationErrorDetail(error));
+          throw operationError(operationErrorCode(error));
         }
       }
       if (typeof Worker === 'undefined') throw operationError('worker-unavailable');
@@ -140,7 +156,9 @@ function enqueue(request: Request, beforeStart?: () => Promise<void>, signal?: A
     () => undefined,
     () => undefined,
   );
-  return abortable(operation, signal);
+  return abortable(operation, signal, () => {
+    queued = undefined;
+  });
 }
 
 export function encryptWorkspaceOffThread(
