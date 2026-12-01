@@ -135,6 +135,7 @@ export function useWorkspace(app: ReturnType<typeof useAppState>) {
   const analysisWorkspaceRef = useRef<HTMLElement>(null);
   const walletWorkspaceRef = useRef<HTMLElement>(null);
   const returnPoint = useRef<WorkbenchReturnPoint | undefined>(undefined);
+  const workbenchGeneration = useRef(0);
   const [workbenchEntry, setWorkbenchEntry] = useState<WorkbenchEntryRequest>();
   const workbenchSection = useCallback(
     (mode: WorkbenchMode) =>
@@ -292,6 +293,7 @@ export function useWorkspace(app: ReturnType<typeof useAppState>) {
     },
   });
   const resetWorkspacePresentation = useEffectEvent(() => {
+    workbenchGeneration.current++;
     workspaceOperation.cancel();
     preserveSelectionCamera(undefined);
     setOperation('');
@@ -544,9 +546,11 @@ export function useWorkspace(app: ReturnType<typeof useAppState>) {
   async function exportWorkspace() {
     const id = flushActiveGraph();
     if (!id) return;
-    await run(async () => {
+    await run(async (signal) => {
+      signal.throwIfAborted();
       setOperation('Encrypting workspace export…');
       const { name, contents } = await workspaces.exportEncrypted(id);
+      signal.throwIfAborted();
       download(`${name.replace(/[^a-z0-9_-]/gi, '-')}.chaingraph`, contents);
       setNotice('Encrypted workspace exported. Keep the file and password safe.');
     });
@@ -583,6 +587,7 @@ export function useWorkspace(app: ReturnType<typeof useAppState>) {
     options: WorkbenchSwitchOptions = {},
     capturedOrigin?: WorkbenchReturnPoint,
   ) {
+    workbenchGeneration.current++;
     const interaction = options.interaction ?? 'switch';
     if (interaction === 'handoff' && activeWorkspace) {
       const origin =
@@ -625,9 +630,10 @@ export function useWorkspace(app: ReturnType<typeof useAppState>) {
       changeWorkbench(next, options, capturedOrigin);
   }
   async function submitGraphLookup(text: string) {
+    const generation = workbenchGeneration.current;
     const showGraph = workbenchActionSwitch(workbench);
     const completed = await graphLookup.submit(text);
-    if (completed)
+    if (completed && workbenchGeneration.current === generation)
       showGraph('graph', { interaction: workbench === 'graph' ? 'switch' : 'handoff' });
     return completed;
   }

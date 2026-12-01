@@ -69,6 +69,7 @@ export function createWalletActions({
       center?: boolean;
       isolate?: boolean;
       selectionIds?: readonly string[];
+      onOpened?: () => void;
     } = {},
   ) {
     if (!activeWorkspace || !wallet) return false;
@@ -110,8 +111,9 @@ export function createWalletActions({
       };
     };
     const finish = () => {
-      if (center) showOnGraph(ids, { isolate: options.isolate, selectedId: nodeId });
-      else {
+      if (center) {
+        if (!showOnGraph(ids, { isolate: options.isolate, selectedId: nodeId })) return false;
+      } else {
         select(nodeId);
         setGraphFilters({});
       }
@@ -120,12 +122,13 @@ export function createWalletActions({
         replaceSelection(ids.length > 1 ? ids : []);
         setSelectionMode(ids.length > 1);
       }
+      options.onOpened?.();
+      return true;
     };
     const transactionIds = graphNavigationTransactionIds(ids);
     if (!transactionIds.length) {
       if (!center) workspaces.getUnlocked(ownerId)?.edit(reveal, false);
-      finish();
-      return true;
+      return finish();
     }
     const transactionId = nodeId.split(':')[1];
     const isCurrent = runtime.captureCurrent(ownerId);
@@ -158,20 +161,19 @@ export function createWalletActions({
     presentation: 'show' | 'inspect' | 'isolate' = 'show',
     selectionIds?: readonly string[],
   ) {
-    if (
-      selectWalletRecord(runtime, nodeId, utxo, {
-        tab: 'inspect',
-        center: presentation !== 'inspect',
-        isolate: presentation === 'isolate',
-        selectionIds: selectionIds ?? [nodeId],
-      })
-    ) {
-      showPanel(presentation === 'inspect' ? 'right' : 'graph');
-      runtime.switchWorkbench('graph', {
-        interaction: 'handoff',
-        focus: presentation === 'inspect' ? 'inspector' : 'stage',
-      });
-    }
+    selectWalletRecord(runtime, nodeId, utxo, {
+      tab: 'inspect',
+      center: presentation !== 'inspect',
+      isolate: presentation === 'isolate',
+      selectionIds: selectionIds ?? [nodeId],
+      onOpened: () => {
+        showPanel(presentation === 'inspect' ? 'right' : 'graph');
+        runtime.switchWorkbench('graph', {
+          interaction: 'handoff',
+          focus: presentation === 'inspect' ? 'inspector' : 'stage',
+        });
+      },
+    });
   }
   return { selectWalletRecord, openWalletRecord };
 }

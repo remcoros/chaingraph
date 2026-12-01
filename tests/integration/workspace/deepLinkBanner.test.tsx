@@ -7,6 +7,7 @@ import { ToastNotification } from '../../../src/App/Controls/ToastNotification';
 import { useAppState } from '../../../src/App/useAppState';
 import { useWorkspace } from '../../../src/App/Workspace/useWorkspace';
 import { appServices } from '../../../src/App/appServices';
+import { download } from '../../../src/Core/Browser/download';
 import { createWorkspace } from '../../../src/Core/Workspace/createWorkspace';
 import { parseVerboseTransaction } from '../../../src/Core/ChainData/verboseTransaction';
 import {
@@ -41,6 +42,7 @@ vi.mock('../../../src/App/useBackendNetworks', () => ({
     discoveryError: '',
   }),
 }));
+vi.mock('../../../src/Core/Browser/download', () => ({ download: vi.fn() }));
 vi.mock('../../../src/App/appServices', async () => {
   const { WorkspaceStore } = await import('../../../src/Core/Workspace/Session/WorkspaceStore');
   const persistence = {
@@ -390,6 +392,76 @@ it('completes ancestor loading before opening Graph from Analysis', async () => 
   expect(current.workspace.workbench).toBe('graph');
   expect(current.workspace.returnWorkbench).toBe('analysis');
   expect(screen.queryByTestId('deep-link-banner')).toBeNull();
+});
+
+it('keeps the newer workbench choice while retaining a completed lookup’s evidence', async () => {
+  const view = setup({ workbench: 'analysis', wallet: true });
+  let release!: (value: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+  );
+  let lookingUp!: Promise<boolean>;
+  act(() => {
+    lookingUp = current.workspace.graph.lookup.submit(TX_FUNDING);
+  });
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  act(() => current.workspace.switchWorkbench('wallet'));
+  await act(async () => {
+    release(response(transactions[TX_FUNDING]));
+    await lookingUp;
+  });
+  expect(current.workspace.workbench).toBe('wallet');
+  expect(
+    appServices.workspaceStore.getUnlocked(view.id)!.data.chainData.transactions[TX_FUNDING],
+  ).toBeDefined();
+});
+
+it('stays in Wallet until a transaction handoff actually opens its record', async () => {
+  setup({ workbench: 'wallet' });
+  let release!: (value: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const reference = transactionReference(TX_FUNDING);
+  act(() => current.workspace.wallet.actions.openWalletRecord(reference));
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  expect(current.workspace.workbench).toBe('wallet');
+  await act(async () => {
+    release(response(transactions[TX_FUNDING]));
+  });
+  await waitFor(() => expect(current.workspace.workbench).toBe('graph'));
+  expect(current.workspace.selection.selectedId).toBe(reference);
+  expect(current.workspace.returnWorkbench).toBe('wallet');
+});
+
+it('does not download an encrypted workspace export after cancellation', async () => {
+  setup();
+  vi.mocked(download).mockClear();
+  let release!: (data: { name: string; contents: string }) => void;
+  vi.mocked(appServices.persistence.exportFile).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  let exporting!: Promise<void>;
+  act(() => {
+    exporting = current.workspace.exportWorkspace();
+  });
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  act(() => current.workspace.operation.cancel());
+  await act(async () => {
+    release({ name: 'Public fixture', contents: '{}' });
+    await exporting;
+  });
+  expect(download).not.toHaveBeenCalled();
+  expect(current.app.notice?.message).toMatch(/cancel/i);
 });
 
 it('stays in Analysis when the linked lookup cannot complete', async () => {

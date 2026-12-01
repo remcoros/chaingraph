@@ -236,6 +236,7 @@ export function WorkspaceToolbar({ workspace }: { workspace: WorkspaceController
                 Workspace details
               </button>
               <button
+                disabled={!!operation}
                 onClick={() => {
                   setMenu(false);
                   void exportWorkspace();
