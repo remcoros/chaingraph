@@ -6,7 +6,7 @@ import {
 } from './entityReferences';
 import type { Workspace } from './workspace';
 
-import { outputAddress } from '../Bitcoin';
+import { outputScriptAddress } from '../Bitcoin';
 import { buildWalletMatches } from './Wallets/walletMatches';
 import { counterpartyLinkReferences } from './Counterparties/counterpartyRecords';
 
@@ -57,7 +57,7 @@ function protectedContext(workspace: Workspace): Set<string> {
       const transaction = workspace.chainData.transactions[id];
       if (
         transaction?.vout.some((output) => {
-          const address = outputAddress(output);
+          const address = outputScriptAddress(output, workspace.network);
           return address !== undefined && addresses.has(canonicalAddress(address));
         })
       )
@@ -216,9 +216,14 @@ export function removeWorkspaceEntity(workspace: Workspace, reference: string): 
   const required = new Map<string, Set<number>>();
   for (const transaction of Object.values(transactions))
     for (const input of transaction.vin) {
-      if (!input.txid || input.vout === undefined || !workspace.view.inputContext?.[input.txid])
+      if (
+        !input.txid ||
+        input.vout === undefined ||
+        !changedParents.has(input.txid) ||
+        !workspace.view.inputContext?.[input.txid]
+      )
         continue;
-      if (!transactions[input.txid]?.vout.some((output) => output.n === input.vout)) continue;
+      if (transactions[input.txid]?.vout[input.vout]?.n !== input.vout) continue;
       const outputs = required.get(input.txid) ?? new Set<number>();
       outputs.add(input.vout);
       required.set(input.txid, outputs);
