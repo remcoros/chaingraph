@@ -80,13 +80,68 @@ it('shows conflict candidates and distinguishing origin endings before choosing 
   const account = screen.getByRole('combobox', {
     name: 'Source account / origin',
   }) as HTMLSelectElement;
-  const options = [...account.options].filter((option) => option.value.startsWith('wpkh'));
+  const options = [...account.options].filter((option) => option.textContent?.includes('PC7PW6V'));
   expect(options[0].textContent).not.toBe(options[1].textContent);
   expect(options[0].textContent).toContain('/0/*)');
   expect(options[1].textContent).toContain('/1/*)');
   expect(screen.getByRole('option', { name: 'Skip conflicting entries' })).toBeTruthy();
   expect(screen.getByRole('option', { name: 'Use first entry in file' })).toBeTruthy();
   expect(screen.getByRole('option', { name: 'Use last entry in file' })).toBeTruthy();
+});
+
+it('keeps a literal star origin distinct from all accounts when planning an import', () => {
+  const { workspace, annotations } = importFixture();
+  const active = workspace.activeWorkspace!;
+  const selectedRef = 'a'.repeat(64);
+  const otherRef = 'b'.repeat(64);
+  const inspection = inspectLabels(
+    [
+      { type: 'tx', ref: selectedRef, label: 'Selected account', origin: '*' },
+      { type: 'tx', ref: otherRef, label: 'Other account', origin: 'other' },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join('\n'),
+    'mainnet',
+  );
+  const options = defaultLabelImportOptions('mainnet');
+  annotations.labelTransfer = {
+    ...annotations.labelTransfer!,
+    inspection,
+    options,
+  } as WorkspaceAnnotations['labelTransfer'];
+  const configured = vi.mocked(annotations.configureLabelImport);
+  render(<LabelExchangeDialog workspace={workspace} />);
+  const control = screen.getByRole('combobox', { name: /source account/i });
+  const literalStar = screen.getByRole<HTMLOptionElement>('option', { name: '*' });
+  fireEvent.change(control, { target: { value: literalStar.value } });
+  expect(configured).toHaveBeenLastCalledWith({ origin: '*' });
+  const next = planLabelImport(active, inspection, { ...options, ...configured.mock.lastCall![0] });
+  expect(next.changes.map((change) => change.id)).toEqual([`tx:${selectedRef}`]);
+});
+
+it('renders an unsupported record type as text alongside importable rows', () => {
+  const { workspace, annotations } = importFixture();
+  const inspection = inspectLabels(
+    [
+      { type: '__proto__', ref: 'a'.repeat(64), label: 'Unsupported value' },
+      { type: 'tx', ref: 'b'.repeat(64), label: 'Importable value' },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join('\n'),
+    'mainnet',
+  );
+  const options = defaultLabelImportOptions('mainnet');
+  const plan = planLabelImport(workspace.activeWorkspace!, inspection, options);
+  annotations.labelTransfer = {
+    ...annotations.labelTransfer!,
+    inspection,
+    options,
+  } as WorkspaceAnnotations['labelTransfer'];
+  annotations.importPlan = plan;
+  annotations.importReviewPlan = plan;
+  render(<LabelExchangeDialog workspace={workspace} />);
+  expect(screen.getByText(/__proto__/)).toBeTruthy();
+  expect(screen.getByText('Importable value')).toBeTruthy();
 });
 
 it('retains review controls, disclosures and focus while invalidating an actionable import', async () => {

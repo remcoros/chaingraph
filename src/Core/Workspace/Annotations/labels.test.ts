@@ -412,6 +412,42 @@ describe('BIP329 inspection and reviewed import', () => {
       after: prefix,
     });
   });
+  it('uses the stored tag spelling once when combining matching imported tags into a label', () => {
+    const workspace = createWorkspace('fixture', 'mainnet');
+    const plan = importPlan(
+      workspace,
+      [row('tx', txid, 'Payroll'), row('tx', txid, 'payroll')].join('\n'),
+      { profile: 'btcpay', combineTagLabels: true },
+    );
+    expect(plan.next.annotations.entities[`tx:${txid}`].label).toBe('Payroll');
+    expect(plan.next.annotations.tags).toMatchObject([
+      { name: 'Payroll', nodeIds: [`tx:${txid}`] },
+    ]);
+  });
+  it('recognizes wallet-scoped attached output evidence before its creator is loaded', () => {
+    const workspace = createWorkspace('fixture', 'mainnet');
+    const account = wallet(workspace);
+    workspace.wallets.definitions[0].addresses = [
+      {
+        address: addr,
+        scripthash: addressToScriptHash(addr, 'mainnet'),
+        path: 'account/0/0',
+        branch: 0,
+        index: 0,
+      },
+    ];
+    const spender = 'b'.repeat(64);
+    workspace.chainData.transactions[spender] = {
+      txid: spender,
+      vin: [{ txid, vout: 0, prevout: { value: 1, scriptPubKey: { address: addr } } }],
+      vout: [{ n: 0, value: 0.9, scriptPubKey: { hex: '51' } }],
+    };
+    const plan = importPlan(workspace, row('output', `${txid}:0`, 'Known input'), {
+      scope: { kind: 'wallet', walletId: account.id },
+    });
+    expect(plan.next.annotations.entities[`out:${txid}:0`].label).toBe('Known input');
+    expect(plan.unmatched).toBe(0);
+  });
   it.each(['mainnet', 'testnet4'] as const)(
     'renames only the selected equivalent-key wallet on %s',
     (network) => {
@@ -512,6 +548,20 @@ describe('BIP329 inspection and reviewed import', () => {
 });
 
 describe('destination-aware BIP329 export', () => {
+  it('uses the selected wallet name for an equivalent key in a scoped export', () => {
+    const workspace = createWorkspace('fixture', 'mainnet');
+    const selected = wallet(workspace);
+    const xpub = parseExtendedPublicKey(PUBLIC_ZPUB, 'mainnet').bip32Key;
+    wallet(workspace, xpub).name = 'Another wallet';
+    const exported = planLabelExport(workspace, {
+      ...defaultLabelExportOptions(),
+      includeKeyLabels: true,
+      walletNameFallback: true,
+      scope: { kind: 'wallet', walletId: selected.id },
+    });
+    expect(exported.recordCount).toBe(1);
+    expect(JSON.parse(exported.content)).toMatchObject({ ref: xpub, label: selected.name });
+  });
   it('omits empty/key labels by default and explicit key labels win over equivalent-key fallback', () => {
     const workspace = createWorkspace('fixture', 'mainnet');
     wallet(workspace);
@@ -704,6 +754,8 @@ describe('destination-aware BIP329 export', () => {
       JSON.parse(planLabelExport(workspace, { ...options, transactionText: 'label' }).content)
         .label,
     ).toBe('Label');
+    workspace.annotations.entities[`tx:${txid}`].note = '';
+    expect(JSON.parse(planLabelExport(workspace, options).content).label).toBe('Label');
     expect(planLabelExport(createWorkspace('test', 'testnet4'), options).blocked).toContain(
       'mainnet',
     );

@@ -99,12 +99,15 @@ function EntryReference({
 }) {
   const colon = id?.indexOf(':') ?? -1;
   const type = recordType ?? id?.slice(0, colon);
+  const name =
+    type &&
+    (Object.hasOwn(referenceNames, type) ? referenceNames[type] : `${type.slice(0, 32)} label`);
   return (
     <div className="label-entry-reference">
       <span className="muted">
         {line ? `Line ${line}` : ''}
         {line && type ? ' · ' : ''}
-        {type ? (referenceNames[type] ?? `${type.slice(0, 32)} label`) : ''}
+        {name}
       </span>
       {id && <TextValue value={id.slice(colon + 1)} reference />}
     </div>

@@ -21,7 +21,7 @@ import {
   type LabelRecord,
 } from './labelRecords';
 import {
-  knownLabelReference,
+  createKnownLabelReference,
   labelScopeIds,
   createLabelKeyMatcher,
   type LabelScope,
@@ -403,18 +403,16 @@ export function planLabelImport(
       });
     }
     const group = combined.get(row.id) ?? [];
-    group.push({ ...row, label: name });
+    group.push({ ...row, label: existing?.name ?? name });
     combined.set(row.id, group);
   }
   if (options.combineTagLabels)
     for (const group of combined.values())
       writeText(group[0], 'label', [...new Set(group.map((row) => row.label))].join(', '));
+  const knownReference = createKnownLabelReference(workspace, keys);
   const unmatched = new Set(
     changes
-      .filter(
-        (change) =>
-          change.target !== 'walletName' && !knownLabelReference(workspace, change.id, keys),
-      )
+      .filter((change) => change.target !== 'walletName' && !knownReference(change.id))
       .map((change) => change.id),
   ).size;
   if (!changes.length) return { ...unchanged(), unmatched };
@@ -571,7 +569,15 @@ export function planLabelExport(
       // A blank alias must not introduce a second value beside an explicit
       // annotation under an equivalent public encoding, even if it is too long.
       if (explicitKeyRefs.has(ref)) continue;
-      const names = [...new Set(keys.matching(id.slice(5)).map((wallet) => wallet.name))];
+      const walletScope = options.scope.kind === 'wallet' ? options.scope.walletId : undefined;
+      const names = [
+        ...new Set(
+          keys
+            .matching(id.slice(5))
+            .filter((wallet) => walletScope === undefined || wallet.id === walletScope)
+            .map((wallet) => wallet.name),
+        ),
+      ];
       if (names.length > 1) {
         issues.push({
           id,
