@@ -97,7 +97,9 @@ describe('release review data integrity fixes', () => {
     );
     const updated = store.getSnapshot().unlocked[0].data;
     expect(updated.analysis.findings[0].stale).not.toBe(true);
-    expect(buildGraph(updated).nodes).toEqual(buildGraph(w).nodes);
+    const updatedNodes = buildGraph(updated).nodes;
+    expect(updatedNodes.find((node) => node.id === `tx:${id}`)?.cluster).toBe('finding');
+    expect(updatedNodes).toEqual(buildGraph(w).nodes);
   });
   it('keeps findings active when acknowledging wallet activity and invalidates changed wallet evidence', () => {
     const store = createBrowserWorkspaceStore({ storage: storage() });

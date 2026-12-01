@@ -60,7 +60,7 @@ describe('batch label edits', () => {
 
   it('writes only the label field of the supplied entities', () => {
     const w = workspace();
-    const updated = applyBatchLabel(w, [second, third], 'Utility payment');
+    const updated = applyBatchLabel(w, [first, second, third], 'Utility payment');
     expect(updated.annotations.entities[second]).toEqual({
       label: 'Utility payment',
       note: '',
@@ -68,7 +68,10 @@ describe('batch label edits', () => {
       bookmarked: false,
     });
     expect(updated.annotations.entities[third].label).toBe('Utility payment');
-    expect(updated.annotations.entities[first]).toEqual(w.annotations.entities[first]);
+    expect(updated.annotations.entities[first]).toEqual({
+      ...w.annotations.entities[first],
+      label: 'Utility payment',
+    });
     expect(updated.chainData.transactions).toBe(w.chainData.transactions);
     expect(updated.annotations.tags).toBe(w.annotations.tags);
   });

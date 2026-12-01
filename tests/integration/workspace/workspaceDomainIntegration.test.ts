@@ -342,7 +342,11 @@ describe('wallet and aggregate workspace import bounds', () => {
 
   it('rejects an aggregate graph over budget before deeply parsing every transaction', () => {
     const w = createWorkspace('Oversized import', 'mainnet');
-    const outputs = Array.from({ length: 9000 }, (_, n) => ({ n, value: 0, scriptPubKey: {} }));
+    const outputs = Array.from({ length: 9000 }, (_, n) => ({
+      n,
+      value: n === 0 ? -1 : 0,
+      scriptPubKey: {},
+    }));
     for (let n = 1; n <= 6; n++)
       w.chainData.transactions[id(n)] = { txid: id(n), vin: [{ coinbase: '00' }], vout: outputs };
     try {

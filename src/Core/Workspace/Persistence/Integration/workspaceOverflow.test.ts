@@ -417,13 +417,27 @@ describe('encrypted workspace overflow storage', () => {
       seed.open(b, password);
       await seed.lock(a.id);
       await seed.lock(b.id);
+      const bothStaged = deferred();
+      const stage = vi.fn(blobs.storage.write);
+      const commitIndex = vi.fn(blobs.storage.commitIndex);
+      let writes = 0;
+      const envelopes: EnvelopeStorage = {
+        ...blobs.storage,
+        commitIndex,
+        write: async (entries) => {
+          await stage(entries);
+          writes += 1;
+          if (writes === 2) bothStaged.resolve();
+          await bothStaged.promise;
+        },
+      };
       const first = createBrowserWorkspaceStore({
         storage: local,
-        envelopes: blobs.storage,
+        envelopes,
       });
       const second = createBrowserWorkspaceStore({
         storage: local,
-        envelopes: blobs.storage,
+        envelopes,
       });
       await first.unlock(
         first.getSnapshot().saved.find((entry) => entry.id === a.id)!,
@@ -436,6 +450,7 @@ describe('encrypted workspace overflow storage', () => {
       first.update(a.id, (data) => ({ ...data, name: 'A edited' }));
       second.update(b.id, (data) => ({ ...data, name: 'B edited' }));
       const results = await Promise.allSettled([first.persist(a.id), second.persist(b.id)]);
+      expect(commitIndex).toHaveBeenCalledTimes(2);
       expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
       expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
       const reloaded = createBrowserWorkspaceStore({

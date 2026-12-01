@@ -87,8 +87,23 @@ describe('public workspace persistence facade', () => {
 
   it('preserves running scans in model validation and save/export, and interrupts only on reopening', async () => {
     const workspace = runningWorkspace();
-    const persistence = createWorkspacePersistence();
+    let saved: string | null = null;
+    const persistence = new WorkspacePersistenceImplementation({
+      storage: {
+        getItem: () => saved,
+        setItem: (_key, value) => {
+          saved = value;
+        },
+      },
+    });
     expect(validateWorkspace(workspace).connectionScans?.runs[0].status).toBe('running');
+    const [entry] = await persistence.save(workspace, password);
+    expect(await decryptWorkspace(JSON.parse(saved!)[0].envelope, password)).toMatchObject({
+      connectionScans: { runs: [{ status: 'running' }] },
+    });
+    expect((await persistence.load(entry, password)).connectionScans?.runs[0].status).toBe(
+      'interrupted',
+    );
     const file = await persistence.exportFile(workspace, password);
     expect(await decryptWorkspace(JSON.parse(file.contents), password)).toMatchObject({
       connectionScans: { runs: [{ status: 'running' }] },
@@ -104,8 +119,15 @@ describe('public workspace persistence facade', () => {
   it('rejects an aborted file read without making browser storage part of cancellation', async () => {
     const controller = new AbortController();
     controller.abort();
+    const getItem = vi.fn(() => {
+      throw new Error('Unexpected storage read');
+    });
+    const persistence = new WorkspacePersistenceImplementation({
+      storage: { getItem, setItem: vi.fn() },
+    });
     await expect(
-      createWorkspacePersistence().readFile(new Blob(['invalid']), password, controller.signal),
+      persistence.readFile(new Blob(['invalid']), password, controller.signal),
     ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getItem).not.toHaveBeenCalled();
   });
 });

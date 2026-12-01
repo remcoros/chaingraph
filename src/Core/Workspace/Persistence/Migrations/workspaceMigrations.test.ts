@@ -95,13 +95,10 @@ describe('decrypted workspace schema boundary', () => {
         checkedAt: new Date().toISOString(),
       },
     };
-    const parsed = parseWorkspace(workspace);
+    const parsed = parseWorkspace({ ...workspace, version: 5 });
     expect(parsed.version).toBe(CURRENT_WORKSPACE_VERSION);
-    expect(parsed.chainData.addressBalances?.[target].confirmedSats).toBe(100_000);
-    expect(parsed.chainData.addressUtxos?.[target].utxos[0]).toMatchObject({
-      txid: 'a'.repeat(64),
-      valueSats: 100_000,
-    });
+    expect(parsed.chainData.addressBalances).toEqual(workspace.chainData.addressBalances);
+    expect(parsed.chainData.addressUtxos).toEqual(workspace.chainData.addressUtxos);
   });
 
   it.each([1, 2, 3, 4] as const)(

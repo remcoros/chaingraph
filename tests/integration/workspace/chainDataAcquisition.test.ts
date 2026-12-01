@@ -66,25 +66,33 @@ describe('session-bound transaction acceptance', () => {
     expect(acquisition.observe.transactions(data.id, [])).toBe(false);
   });
 
-  it('checks the captured transaction anchor inside publication when an output placeholder survives', () => {
-    const { data, acquisition, current } = fixture();
-    const result = data.chainData.transactions[txid];
-    current().data = {
-      ...data,
-      chainData: {
-        ...data.chainData,
-        transactions: { [child]: data.chainData.transactions[child] },
-      },
-    };
-    expect(traceSourceExists(current().data.chainData, `out:${txid}:0`)).toBe(true);
-    for (const records of [[], [result]])
+  it.each([false, true])(
+    'checks the anchor at publication while an output placeholder survives (empty=%s)',
+    (empty) => {
+      const { data, acquisition, current } = fixture();
+      const result = data.chainData.transactions[txid];
+      const session = current();
+      const edit = session.edit;
+      expect(traceSourceExists(session.data.chainData, `tx:${txid}`)).toBe(true);
+      session.edit = (update) => {
+        session.data = {
+          ...data,
+          chainData: {
+            ...data.chainData,
+            transactions: { [child]: data.chainData.transactions[child] },
+          },
+        };
+        expect(traceSourceExists(session.data.chainData, `out:${txid}:0`)).toBe(true);
+        edit(update);
+      };
       expect(
-        acquisition.observe.transactions(data.id, records, {
+        acquisition.observe.transactions(data.id, empty ? [] : [result], {
           accept: (workspace) => traceSourceExists(workspace.chainData, `tx:${txid}`),
         }),
       ).toBe(false);
-    expect(current().data.chainData.transactions[txid]).toBeUndefined();
-  });
+      expect(current().data.chainData.transactions[txid]).toBeUndefined();
+    },
+  );
 
   it('rejects a cached empty batch while the session is locking', () => {
     const { data, acquisition, current } = fixture();

@@ -82,7 +82,11 @@ describe('captured workspace operations', () => {
     const update = vi.fn((data) => ({ ...data, name: 'Stale edit' }));
     previous.edit(update);
     previous.undo();
+    expect(store.getUnlocked(workspace.id)!.data.name).toBe('Current user edit');
+    current.undo();
     previous.redo();
+    expect(store.getUnlocked(workspace.id)!.data.name).toBe(workspace.name);
+    current.redo();
     previous.pauseAutosave(true);
     await previous.persist();
     await previous.lock();
