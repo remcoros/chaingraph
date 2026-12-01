@@ -20,6 +20,11 @@ const placement = z
         value.blockhash === undefined &&
         (value.confirmations ?? 0) === 0),
     'Mempool observations cannot include a block or nonzero confirmations.',
+  )
+  .refine(
+    ({ blockHeight, confirmations }) =>
+      blockHeight === undefined || confirmations === undefined || confirmations > 0,
+    'A legacy block height cannot have zero or negative confirmations.',
   );
 
 /** Old documents use RPC-style placement fields, including partial knowledge. */

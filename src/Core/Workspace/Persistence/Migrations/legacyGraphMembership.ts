@@ -10,10 +10,8 @@ type LegacyGraphWorkspace = Pick<Workspace, 'network' | 'chainData'> & {
 /** Reconstruct pre-v2 canvas membership without depending on App presentation. */
 export function legacyGraphNodeIds(workspace: LegacyGraphWorkspace): string[] {
   const ids = new Set<string>();
-  const previousOutputs = indexPreviousOutputs({
-    network: workspace.network,
-    transactions: workspace.chainData.transactions,
-  });
+  const showAddresses = workspace.view.showAddresses;
+  let previousOutputs: ReturnType<typeof indexPreviousOutputs> | undefined;
   const contextOutputs = new Map(
     Object.entries(workspace.view.inputContext ?? {}).map(([id, indexes]) => [
       id,
@@ -26,7 +24,7 @@ export function legacyGraphNodeIds(workspace: LegacyGraphWorkspace): string[] {
       if (input.txid && input.vout !== undefined) contextOutputs.get(input.txid)?.add(input.vout);
   }
   const addAddress = (address?: string) => {
-    if (address && workspace.view.showAddresses) ids.add(addressReference(address));
+    if (address) ids.add(addressReference(address));
   };
   for (const transaction of Object.values(workspace.chainData.transactions)) {
     ids.add(transactionReference(transaction.txid));
@@ -34,7 +32,7 @@ export function legacyGraphNodeIds(workspace: LegacyGraphWorkspace): string[] {
     for (const output of transaction.vout) {
       if (scope && !scope.has(output.n)) continue;
       ids.add(outpointReference(transaction.txid, output.n));
-      addAddress(outputAddress(output));
+      if (showAddresses) addAddress(outputAddress(output));
     }
   }
   for (const transaction of Object.values(workspace.chainData.transactions)) {
@@ -44,6 +42,11 @@ export function legacyGraphNodeIds(workspace: LegacyGraphWorkspace): string[] {
       const id = outpointReference(input.txid, input.vout);
       if (ids.has(id)) continue;
       ids.add(id);
+      if (!showAddresses) continue;
+      previousOutputs ??= indexPreviousOutputs({
+        network: workspace.network,
+        transactions: workspace.chainData.transactions,
+      });
       const resolution = previousOutputs.get(`${input.txid}:${input.vout}`);
       addAddress(
         resolution?.status === 'loaded' || resolution?.status === 'attached'
@@ -52,7 +55,7 @@ export function legacyGraphNodeIds(workspace: LegacyGraphWorkspace): string[] {
       );
     }
   }
-  if (workspace.view.showAddresses)
+  if (showAddresses)
     for (const address of workspace.chainData.watchedAddresses) ids.add(addressReference(address));
   return [...ids];
 }

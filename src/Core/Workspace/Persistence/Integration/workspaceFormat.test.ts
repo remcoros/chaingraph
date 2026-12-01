@@ -108,6 +108,67 @@ describe('workspace format at persistence and import boundaries', () => {
     expect(legacy).toEqual(original);
   });
 
+  it('opens a legacy backup with contradictory placement without losing its transactions', async () => {
+    const workspace = createWorkspace('Legacy placement fixture', 'mainnet');
+    const transactions = Object.fromEntries(
+      ['a', 'b', 'c'].map((digit) => {
+        const txid = digit.repeat(64);
+        return [
+          txid,
+          {
+            txid,
+            vin: [{ coinbase: '00' }],
+            vout: [{ n: 0, value: 1, scriptPubKey: { hex: '51' } }],
+          },
+        ];
+      }),
+    );
+    const placement = [
+      ['a'.repeat(64), 0],
+      ['b'.repeat(64), -1],
+      ['c'.repeat(64), 1],
+    ] as const;
+    const legacy = {
+      ...legacyWorkspace(workspace, 4),
+      transactions: Object.fromEntries(
+        placement.map(([txid, confirmations]) => [
+          txid,
+          { ...transactions[txid], blockHeight: 100, confirmations },
+        ]),
+      ),
+    };
+    const backup = legacyEnvelope(legacy);
+    const restored = await decryptAndValidateWorkspace(backup, password);
+    expect(restored.chainData.transactions).toEqual({
+      ...transactions,
+      ['c'.repeat(64)]: {
+        ...transactions['c'.repeat(64)],
+        status: { kind: 'confirmed', blockHeight: 100, confirmations: 1 },
+      },
+    });
+  });
+
+  it('reopens a saved output whose legacy witness report is resolved by a raw prevout', async () => {
+    const workspace = createWorkspace('Anchor backup fixture', 'mainnet');
+    const creator = 'a'.repeat(64),
+      spender = 'b'.repeat(64);
+    workspace.chainData.transactions = {
+      [creator]: {
+        txid: creator,
+        vin: [{ coinbase: '00' }],
+        vout: [{ n: 0, value: 1, scriptPubKey: { type: 'witness_unknown' } }],
+      },
+      [spender]: {
+        txid: spender,
+        vin: [{ txid: creator, vout: 0, prevout: { value: 1, scriptPubKey: { hex: '51024e73' } } }],
+        vout: [{ n: 0, value: 0.9, scriptPubKey: { hex: '51' } }],
+      },
+    };
+    const backup = await encryptWorkspace(workspace, password);
+    const restored = await decryptAndValidateWorkspace(backup, password);
+    expect(restored.chainData.transactions).toEqual(workspace.chainData.transactions);
+  });
+
   it('unlocks a versionless v1 save without rewriting it, then checkpoints edits and exports v2', async () => {
     const current = createWorkspace('Legacy fixture', 'testnet4');
     const legacy = legacyWorkspace(current);
