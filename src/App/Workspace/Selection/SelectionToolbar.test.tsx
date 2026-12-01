@@ -108,3 +108,24 @@ it('applies one icon edit, returns focus and keeps the owned Undo boundary', () 
   rerender(<SelectionToolbar {...props} onApply={onApply} undoToken={2} />);
   expect(screen.queryByRole('button', { name: /Undo:/ })).toBeNull();
 });
+
+it('clears selected icons with the default replace setting and counts the actual edits', () => {
+  const props = fixture();
+  const id = props.selection.ids[0];
+  const empty = `tx:${'b'.repeat(64)}`;
+  const unselected = `tx:${'c'.repeat(64)}`;
+  const existing = { icon: '★', label: 'Keep', note: '', bookmarked: false };
+  props.selection = { ...props.selection, ids: [id, empty], count: 2 };
+  props.workspace.annotations.entities = { [id]: existing, [unselected]: existing };
+  const onApply = vi.fn<SelectionToolbarProps['onApply']>(() => 1);
+  render(<SelectionToolbar {...props} onApply={onApply} />);
+
+  fireEvent.click(screen.getByRole('button', { name: /set an icon/i }));
+  fireEvent.click(screen.getByRole('button', { name: /clear icon/i }));
+  expect(onApply).toHaveBeenCalledOnce();
+  expect(onApply.mock.calls[0][0]).toMatch(/cleared on 1 /);
+  const result = onApply.mock.calls[0][1](props.workspace);
+  expect(result.annotations.entities[id]).toEqual({ ...existing, icon: '' });
+  expect(result.annotations.entities[empty]).toBeUndefined();
+  expect(result.annotations.entities[unselected]).toEqual(existing);
+});

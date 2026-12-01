@@ -59,9 +59,13 @@ export function planBatchIcon(
   workspace: Workspace,
   ids: readonly string[],
   replaceExisting = false,
+  icon?: string,
 ): BatchScope {
   const all = canonical(workspace, ids);
-  const targets = all.filter((id) => replaceExisting || !workspace.annotations.entities[id]?.icon);
+  const targets = all.filter((id) => {
+    const hasIcon = !!workspace.annotations.entities[id]?.icon;
+    return icon === '' ? hasIcon : replaceExisting || !hasIcon;
+  });
   return { ids: all, targets, preserved: all.length - targets.length };
 }
 
@@ -97,7 +101,7 @@ export function applyBatchIcon(
   icon: string,
   replaceExisting = false,
 ): Workspace {
-  const { targets } = planBatchIcon(workspace, ids, replaceExisting);
+  const { targets } = planBatchIcon(workspace, ids, replaceExisting, icon);
   return writeBatchIcon(workspace, targets, clampAnnotationText(icon, 20));
 }
 

@@ -155,14 +155,12 @@ export function SelectionToolbar({
               compact
               caption="Icon"
               ariaLabel={`Set an icon on ${count} selected entities`}
-              onChange={(icon) =>
-                apply(
-                  icon
-                    ? `Icon set on ${planBatchIcon(workspace, ids, replaceIcons).targets.length} records`
-                    : `Icon cleared on ${planBatchIcon(workspace, ids, replaceIcons).targets.length} records`,
-                  (current) => applyBatchIcon(current, ids, icon, replaceIcons),
-                )
-              }
+              onChange={(icon) => {
+                const { targets } = planBatchIcon(workspace, ids, replaceIcons, icon);
+                apply(`Icon ${icon ? 'set' : 'cleared'} on ${targets.length} records`, (current) =>
+                  applyBatchIcon(current, ids, icon, replaceIcons),
+                );
+              }}
             />
           </span>
           <label className="selection-toolbar-replace">
