@@ -90,6 +90,29 @@ describe('shared wallet observations', () => {
       resolveWalletUtxoObservation(workspace, wallet, view, outpointReference(txid, 1)),
     ).toBeUndefined();
   });
+  it('keeps fresh positive output evidence when an older spending transaction is inactive', () => {
+    const spender = '2'.repeat(64);
+    const updated = {
+      ...workspace,
+      chainData: {
+        ...workspace.chainData,
+        transactions: {
+          ...workspace.chainData.transactions,
+          [spender]: {
+            txid: spender,
+            vin: [{ txid, vout: 0 }],
+            vout: [],
+            status: { kind: 'inactive' as const, confirmations: -1 },
+          },
+        },
+      },
+    };
+    expect(resolveWalletUtxoObservation(updated, wallet, view, selectedId)).toMatchObject({
+      txid,
+      vout: 0,
+      checkedAt: view.checkedAt,
+    });
+  });
 
   it('rejects missing, mismatched and wrong-network evidence without inferring a status', () => {
     for (const changed of [

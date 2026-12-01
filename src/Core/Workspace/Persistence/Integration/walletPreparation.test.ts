@@ -355,6 +355,24 @@ describe('session wallet preparation', () => {
     ).toBeUndefined();
   });
 
+  it('keeps the refreshed scan date when another edit invalidates the review projection', () => {
+    const workspace = largeWalletFixture(2, 2);
+    const wallet = workspace.wallets.definitions[0];
+    const cache = new WalletPreparationCache();
+    const before = cache.prepare(workspace, wallet);
+    const refreshed = { ...wallet, scannedAt: '2026-10-01T12:01:00.000Z' };
+    const changed = {
+      ...workspace,
+      wallets: { ...workspace.wallets, definitions: [refreshed] },
+      annotations: { ...workspace.annotations, entities: { ...workspace.annotations.entities } },
+    };
+    expect(cache.peek(changed, refreshed)).toBeUndefined();
+    const after = cache.prepare(changed, refreshed);
+    expect(after.transactionRecords).toBe(before.transactionRecords);
+    expect(after.review.coverage.scannedAt).toBe(refreshed.scannedAt);
+    expect(after.relationships.coverage.scannedAt).toBe(refreshed.scannedAt);
+  });
+
   it('compares accepted coin evidence independently of immutable check wrappers', () => {
     const workspace = largeWalletFixture(1, 1);
     const wallet = workspace.wallets.definitions[0];
@@ -379,6 +397,7 @@ describe('session wallet preparation', () => {
     const before = cache.prepare(workspace, wallet, check);
     const renewed = { ...check, records: [{ ...record }], checkedAt: '2026-10-01T12:01:00.000Z' };
     const after = cache.prepare(workspace, wallet, renewed);
+    expect(before.currentUtxos).toEqual([record]);
     expect(after.currentUtxos).toBe(before.currentUtxos);
     expect(after.review.items).toBe(before.review.items);
     for (const changed of [

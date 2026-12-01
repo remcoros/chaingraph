@@ -148,9 +148,10 @@ function transactionEffect(
     transaction.vin.length > 0 && missingInputCount === 0 && inputValuesComplete;
   const receivedSats = receivedComplete ? received : undefined;
   const spentSats = inputsComplete ? spent : undefined;
-  const complete = inputsComplete && outputsComplete && receivedSats !== undefined;
-  const netSats = complete ? receivedSats - spent : undefined;
   const fee = inputTotal - outputTotal;
+  const complete =
+    inputsComplete && outputsComplete && receivedSats !== undefined && (coinbase || fee >= 0);
+  const netSats = complete ? receivedSats - spent : undefined;
   const feeSats =
     !coinbase && inputValuesComplete && outputValuesComplete && fee >= 0 ? fee : undefined;
   const direction = !complete
@@ -231,7 +232,7 @@ export function listWalletTransactions(
         continue;
       const id = entry.tx_hash.toLowerCase();
       const heights = histories.get(id) ?? new Set<number>();
-      heights.add(entry.height);
+      heights.add(Math.max(0, entry.height));
       histories.set(id, heights);
     }
   }
@@ -242,10 +243,19 @@ export function listWalletTransactions(
     transactions: workspace.chainData.transactions,
   });
   for (const [outpoint, resolution] of prevouts) {
+    const txid = outpoint.slice(0, 64);
+    if (resolution.status === 'conflict') {
+      // Disputed input evidence cannot erase a direct receipt from the loaded creator.
+      const index = Number(outpoint.slice(65));
+      const output = workspace.chainData.transactions[txid]?.vout[index];
+      if (output?.n === index && hashes.has(outputScriptHash(output, workspace.network) ?? ''))
+        ids.add(txid);
+      continue;
+    }
     if (resolution.status !== 'loaded' && resolution.status !== 'attached') continue;
     if (hashes.has(outputScriptHash(resolution.output, workspace.network) ?? '')) {
       ownedOutputs.add(outpoint);
-      ids.add(outpoint.slice(0, 64));
+      ids.add(txid);
     }
   }
   for (const tx of Object.values(workspace.chainData.transactions)) {
@@ -263,24 +273,26 @@ export function listWalletTransactions(
     .map((txid): WalletTransactionRecord => {
       const candidate = workspace.chainData.transactions[txid];
       const transaction = candidate?.txid.toLowerCase() === txid ? candidate : undefined;
+      const status = transaction?.status;
       const heights = histories.get(txid);
       // Multiple address observations can straddle a block or reorganization.
       // Preserve the record but avoid inventing a definitive conflicting height.
       const observed = heights?.size === 1 ? [...heights][0] : undefined;
       const mempool =
-        (transaction?.status?.kind === 'mempool') === true ||
-        (transaction?.status?.blockHeight === undefined &&
-          (transaction?.status?.confirmations ?? 0) <= 0 &&
-          observed !== undefined &&
-          observed <= 0);
+        status?.kind === 'mempool' ||
+        (status?.kind !== 'inactive' &&
+          status?.blockHeight === undefined &&
+          (status?.confirmations ?? 0) <= 0 &&
+          observed === 0);
       return {
         txid,
         transaction,
-        height: mempool
-          ? undefined
-          : (transaction?.status?.blockHeight ?? (observed && observed > 0 ? observed : undefined)),
+        height:
+          mempool || status?.kind === 'inactive'
+            ? undefined
+            : (status?.blockHeight ?? (observed && observed > 0 ? observed : undefined)),
         mempool,
-        time: transaction?.status?.blocktime ?? transaction?.status?.time,
+        time: status?.blocktime ?? status?.time,
         ...transactionEffect(transaction, hashes, workspace.network, prevouts),
       };
     })

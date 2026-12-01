@@ -213,6 +213,32 @@ function fixture(transactions: Transaction[] = [funding, receipt, spending]): Wo
 }
 
 describe('direct wallet relationships', () => {
+  it('keeps a disputed previous output unresolved as a source and as a spending anchor', () => {
+    const disputed = {
+      ...spending,
+      vin: [
+        { ...spending.vin[0], prevout: { value: 3, scriptPubKey: { hex: script(mine) } } },
+        spending.vin[1],
+      ],
+    };
+    const grouped = groupWalletRelationships(fixture([funding, receipt, disputed]), wallet);
+    expect(grouped.destinations).toEqual([]);
+    expect(grouped.sourceExceptions).toContainEqual(
+      expect.objectContaining({
+        id: outpointReference(receipt.txid, 0),
+        ownership: 'unknown',
+        missing: true,
+        amountSats: undefined,
+        transactionIds: [spending.txid],
+      }),
+    );
+    expect(grouped.coverage).toMatchObject({
+      receivingTransactions: 2,
+      spendingTransactions: 0,
+      missingPrevouts: 2,
+    });
+  });
+
   it('deduplicates canonical subjects while retaining every one-hop context and wallet reference', () => {
     const replacement = { ...receipt, txid: id(4), vout: [output(0, mine)] };
     const workspace = fixture([funding, receipt, spending, replacement]);

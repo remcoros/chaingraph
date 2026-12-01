@@ -200,6 +200,33 @@ describe('wallet transaction history', () => {
     });
     expect(records).toHaveLength(2);
   });
+  it('uses equivalent mempool history heights and ignores history placement for inactive records', () => {
+    const workspace = createWorkspace('Placement records', 'mainnet');
+    for (const n of [2, 3])
+      workspace.chainData.transactions[id(n)] = {
+        ...transaction(n),
+        status: { kind: 'inactive', confirmations: -1 },
+      };
+    const records = listWalletTransactions(workspace, {
+      ...wallet,
+      addresses: [
+        {
+          ...wallet.addresses[0],
+          history: [
+            { tx_hash: id(1), height: 0 },
+            { tx_hash: id(1), height: -1 },
+            { tx_hash: id(2), height: 0 },
+            { tx_hash: id(3), height: 100 },
+          ],
+        },
+      ],
+    });
+    expect(records.map(({ txid, mempool, height }) => ({ txid, mempool, height }))).toEqual([
+      { txid: id(1), mempool: true, height: undefined },
+      { txid: id(2), mempool: false, height: undefined },
+      { txid: id(3), mempool: false, height: undefined },
+    ]);
+  });
 });
 
 describe('wallet-relative transaction effects', () => {
@@ -220,6 +247,34 @@ describe('wallet-relative transaction effects', () => {
   const externalParent = (n: number): Transaction => ({
     ...transaction(n),
     vout: [{ n: 0, value: 1, scriptPubKey: { hex: '51' } }],
+  });
+
+  it('preserves direct receipts when an attached spending claim conflicts', () => {
+    const funding = transaction(1);
+    const conflictingSpend: Transaction = {
+      ...externalParent(2),
+      vin: [{ txid: funding.txid, vout: 0, prevout: { value: 2, scriptPubKey: { hex: script } } }],
+    };
+    const records = listWalletTransactions(workspaceWith(funding, conflictingSpend), wallet);
+    expect(records).toEqual([
+      expect.objectContaining({ txid: funding.txid, receivedSats: 100_000_000 }),
+    ]);
+  });
+
+  it('keeps independently observed amounts without reporting a net effect for overtallied outputs', () => {
+    const funding = externalParent(1);
+    const receipt: Transaction = {
+      ...transaction(2),
+      vin: [{ txid: funding.txid, vout: 0 }],
+      vout: [{ n: 0, value: 2, scriptPubKey: { hex: script } }],
+    };
+    expect(effect([funding, receipt], receipt.txid)).toMatchObject({
+      direction: 'unknown',
+      receivedSats: 200_000_000,
+      spentSats: 0,
+      netSats: undefined,
+      feeSats: undefined,
+    });
   });
 
   it('reports the selected-wallet effect for receipts and payments with change', () => {

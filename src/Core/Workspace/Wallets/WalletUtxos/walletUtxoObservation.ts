@@ -20,12 +20,14 @@ export function reconcileWalletUtxos(
   network: Network,
 ) {
   const spent = new Set<string>();
-  for (const transaction of loaded.values())
+  for (const transaction of loaded.values()) {
+    if (transaction.status?.kind === 'inactive') continue;
     for (const input of transaction.vin) {
       const parent = canonicalTransactionId(input.txid);
       if (input.coinbase === undefined && parent && validOutputIndex(input.vout))
         spent.add(outpointReference(parent, input.vout));
     }
+  }
   const current: WalletUtxoRecord[] = [];
   const withLoadedSpender: WalletUtxoRecord[] = [];
   let invalidCount = 0;
