@@ -245,6 +245,7 @@ export function WalletOverview({
                       onClick={() => {
                         discovery.setMonitorActivity(!discovery.monitorActivity);
                         setMenuFor(undefined);
+                        triggerRef.current?.focus({ preventScroll: true });
                       }}
                     >
                       <Check
