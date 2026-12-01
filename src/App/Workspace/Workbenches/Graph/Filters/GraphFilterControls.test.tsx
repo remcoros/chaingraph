@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -55,8 +55,9 @@ describe('SatoshiBound', () => {
   });
 
   it('reports what was typed', () => {
-    render(<Host initial={undefined} />);
+    const onChange = vi.fn();
+    render(<SatoshiBound label="Minimum" value={undefined} onChange={onChange} />);
     fireEvent.change(field(), { target: { value: '7' } });
-    expect(field().value).toBe('7');
+    expect(onChange).toHaveBeenLastCalledWith(7);
   });
 });

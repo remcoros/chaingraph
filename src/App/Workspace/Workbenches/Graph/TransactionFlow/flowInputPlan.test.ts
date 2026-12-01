@@ -76,7 +76,7 @@ describe('displayed transaction input hydration scope', () => {
     expect(flowInputPlan(w, selected).missing).toEqual([]);
     expect(flowInputPlan(w, selected, true).missing).toEqual([parent]);
     w.chainData.transactions[child] = tx(child);
-    expect(flowInputPlan(w, selected).missing).toEqual([]);
+    expect(flowInputPlan(w, selected, true).missing).toEqual([]);
   });
 });
 
@@ -129,7 +129,7 @@ describe('flow input merge and explicit promotion', () => {
     const w = createWorkspace('Concurrent explicit addition', 'mainnet');
     w.chainData.transactions[child] = tx(child, parent);
     w.chainData.transactions[parent] = tx(parent, grandparent);
-    const merged = mergeFlowInputs(w, child, undefined, [tx(parent, grandparent)]);
+    const merged = mergeFlowInputs(w, child, undefined, [tx(parent, grandparent)], true);
     expect(merged.view.inputContext).toBeUndefined();
     expect(buildGraph(merged).nodes.map((node) => node.id)).toContain(`out:${grandparent}:0`);
     expect(mergeFlowInputs(merged, child, undefined, [], true)).toBe(merged);

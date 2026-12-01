@@ -25,15 +25,15 @@ describe('related transactions', () => {
       vout: 0,
       label: '',
     };
-    expect(relatedTransactions(transactions, selected).map((item) => item.role)).toEqual([
-      'Creating',
-      'Spending',
-      'Spending',
+    expect(relatedTransactions(transactions, selected)).toEqual([
+      { tx: creating, role: 'Creating' },
+      { tx: spending, role: 'Spending' },
+      { tx: competing, role: 'Spending' },
     ]);
     delete transactions[creating.txid];
-    expect(relatedTransactions(transactions, selected).map((item) => item.role)).toEqual([
-      'Spending',
-      'Spending',
+    expect(relatedTransactions(transactions, selected)).toEqual([
+      { tx: spending, role: 'Spending' },
+      { tx: competing, role: 'Spending' },
     ]);
   });
 });

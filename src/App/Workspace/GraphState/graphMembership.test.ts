@@ -121,8 +121,9 @@ describe('explicit canvas membership', () => {
     const terminal = graphUnconnectedOutputIds(evidence, new Set(w.view.graphNodeIds));
     expect(terminal).toEqual(new Set([outpointReference(b, 0)]));
     expect(hideGraphNodes(w, terminal).view.hiddenNodeIds).toEqual([outpointReference(b, 0)]);
-    expect(removeGraphNodes(w, terminal).view.graphNodeIds).toContain(outpointReference(a, 0));
-    expect(removeGraphNodes(w, terminal).view.graphNodeIds).toContain(outpointReference(a, 1));
+    expect(removeGraphNodes(w, terminal).view.graphNodeIds).toEqual(
+      w.view.graphNodeIds!.filter((id) => !terminal.has(id)),
+    );
 
     w.view.hiddenNodeIds = [transactionReference(b), `addr:${address}`];
     const visible = new Set(

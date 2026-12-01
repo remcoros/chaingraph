@@ -50,6 +50,7 @@ it('closes a standalone palette when disabled without reopening when enabled', (
   const props = { value: '', onChange: vi.fn() };
   const { rerender } = render(<IconPicker {...props} />);
   fireEvent.click(screen.getByRole('button', { name: 'Node icon: None' }));
+  expect(screen.getByRole('dialog')).toBeDefined();
   rerender(<IconPicker {...props} disabled />);
   expect(screen.queryByRole('dialog')).toBeNull();
   rerender(<IconPicker {...props} />);
