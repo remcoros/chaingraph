@@ -79,8 +79,11 @@
 }
 .tag-card-actions > button,
 .tags-panel .tag-form-actions > button:not(.text-button) {
-  flex: 1 1 0;
-  min-width: max-content;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .tag-pagination > button {
   flex: 1 1 0;
@@ -322,6 +325,15 @@
   border: 0;
   background: transparent;
   color: var(--color-muted);
+}
+@media (pointer: coarse) {
+  .selected-tag-edit,
+  .selected-tag-remove {
+    min-height: 40px;
+  }
+  .selected-tag-remove {
+    width: 40px;
+  }
 }
 .selected-tag-add {
   color: var(--color-muted);

@@ -268,7 +268,7 @@
 }
 .entity-list-entry:has(> .entity-row.selected) {
   background: var(--color-raised);
-  border-color: var(--color-rule);
+  border-color: var(--color-accent);
   border-radius: 4px;
 }
 .entity-list-entry > .entity-row:hover,

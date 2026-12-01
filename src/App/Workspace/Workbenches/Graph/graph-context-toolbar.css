@@ -28,6 +28,11 @@
   flex-shrink: 0;
 }
 
+.graph-context-toolbar button:not(.graph-context-wide-action) {
+  flex-wrap: wrap;
+  row-gap: 1px;
+}
+
 .graph-context-toolbar button:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
