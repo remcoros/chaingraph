@@ -153,10 +153,12 @@ local OCI image-manifest descriptor:
 grep -A8 '"containerimage.descriptor"' local-build.json
 ```
 
-Its media type must be `application/vnd.oci.image.manifest.v1+json`, its
-platform must be the native platform above, and its `digest` must exactly equal
-the corresponding `image.platforms` digest in the signed mapping. Equality of
-those complete `sha256:` strings is a successful native reproduction.
+Its media type must be `application/vnd.oci.image.manifest.v1+json`. Use the
+native platform established by the host and Bake target checks above. If the
+descriptor includes a `platform` field, confirm it matches those checks. Its
+`digest` must exactly equal the corresponding `image.platforms` digest in the
+signed mapping. Equality of those complete `sha256:` strings is a successful
+native reproduction.
 
 The local build does not reproduce the multi-platform index. That index is a
 registry object joining both platform manifests. Compare the local descriptor

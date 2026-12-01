@@ -154,8 +154,8 @@ Primary key fingerprint: 9D1B D304 339B 2D31 CFA5  637A 2F5B 10B9 29CA C959
 
 GnuPG may warn that the key is not certified with a trusted signature. That
 means you have not marked it trusted locally; still require the fingerprint
-above. Confirm that the mapping's source commit equals
-`git rev-parse "$TAG^{commit}"`, then deploy `image.name@image.indexDigest` from
+above. Confirm that the mapping's `source.tag` equals `$TAG` and its source
+commit equals `git rev-parse "$TAG^{commit}"`. Deploy `image.name@image.indexDigest` from
 the mapping as `CHAINGRAPH_IMAGE`. The [deployment guide](docs/deployment.md)
 covers that path. Advanced users can
 [rebuild and compare a native OCI descriptor](REPRODUCIBILITY.md).
