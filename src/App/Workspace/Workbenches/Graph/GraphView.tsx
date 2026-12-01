@@ -153,6 +153,7 @@ export default function GraphView(props: GraphViewProps) {
   });
   const [motionEnabled, setMotionEnabled] = useState(true);
   const [groupOutputs, setGroupOutputs] = useState(true);
+  const presentationUpdates = useMemo(() => new GraphPresentationUpdates(), []);
   const savedSnapshot = useRef(props.snapshot);
   const lastFitToken = useRef(props.fitToken);
   const immutableNodeSource = useRef<GraphSnapshot['nodes'] | undefined>(undefined);
@@ -227,7 +228,11 @@ export default function GraphView(props: GraphViewProps) {
     )
       return;
     keepCardOpen();
-    if (visibleNode.current === hit.id || pendingNode.current === hit.id) return;
+    if (visibleNode.current === hit.id) {
+      cancelCardOpen();
+      return;
+    }
+    if (pendingNode.current === hit.id) return;
     cancelCardOpen();
     pendingNode.current = hit.id;
     openTimer.current = setTimeout(() => {
@@ -272,8 +277,12 @@ export default function GraphView(props: GraphViewProps) {
             dismissCard();
             return;
           }
-          if (hit.type === 'output-group') {
-            current.current.onSelectOutputGroup?.(hit.memberIds);
+          const outputGroupMembers =
+            hit.type === 'output-group'
+              ? hit.memberIds
+              : hit.type === 'link' && presentationUpdates.outputGroupMembersForLink(hit.id);
+          if (outputGroupMembers) {
+            current.current.onSelectOutputGroup?.(outputGroupMembers);
             dismissCard();
             return;
           }
@@ -379,7 +388,7 @@ export default function GraphView(props: GraphViewProps) {
       current.current.onRegisterSnapshotFlush?.(undefined);
       graphRef.current = null;
     };
-  }, [adapterFactory]);
+  }, [adapterFactory, presentationUpdates]);
 
   useEffect(() => {
     graphRef.current?.setMotion?.(motionEnabled);
@@ -450,7 +459,6 @@ export default function GraphView(props: GraphViewProps) {
       groupOutputs,
     ],
   );
-  const presentationUpdates = useMemo(() => new GraphPresentationUpdates(), []);
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
@@ -490,13 +498,13 @@ export default function GraphView(props: GraphViewProps) {
 
   const hoveredNode =
     hover?.type === 'node' ? props.nodes.find((node) => node.id === hover.id) : undefined;
-  const hoveredGroup = hover?.type === 'output-group' ? hover : undefined;
+  const hoveredGroup =
+    hover?.type === 'output-group' && groupOutputs
+      ? presentationIndex.outputGroups.groups.find((group) => group.id === hover.id)
+      : undefined;
   const unavailableValue = hoveredNode && !hasGraphValue(hoveredNode.value);
-  const groupValueUnavailable = useMemo(() => {
-    if (props.sizeBy !== 'value' || !hoveredGroup) return false;
-    const members = new Set(hoveredGroup.memberIds);
-    return props.nodes.some((node) => members.has(node.id) && !hasGraphValue(node.value));
-  }, [props.sizeBy, hoveredGroup, props.nodes]);
+  const groupValueUnavailable =
+    props.sizeBy === 'value' && hoveredGroup?.members.some((node) => !hasGraphValue(node.value));
   const hoveredIdentifier = hoveredNode
     ? hoveredNode.kind === 'output' && hoveredNode.txid
       ? `${hoveredNode.txid}:${hoveredNode.vout}`
@@ -655,7 +663,7 @@ export default function GraphView(props: GraphViewProps) {
               </button>
             </div>
             <strong className="graph-card-summary">
-              {hoveredGroup.memberIds.length.toLocaleString('en-US')} outputs
+              {hoveredGroup.members.length.toLocaleString('en-US')} outputs
             </strong>
             {groupValueUnavailable && (
               <p className="graph-card-explanation">One or more values unavailable</p>
@@ -665,7 +673,7 @@ export default function GraphView(props: GraphViewProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    props.onSelectOutputGroup?.(hoveredGroup.memberIds);
+                    props.onSelectOutputGroup?.(hoveredGroup.members.map((node) => node.id));
                     dismissCard();
                   }}
                 >

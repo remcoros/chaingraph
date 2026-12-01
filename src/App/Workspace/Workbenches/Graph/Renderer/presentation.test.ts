@@ -260,6 +260,7 @@ describe('shared graph semantics and presentation', () => {
     const chronology = new Map([
       ['tx', { kind: 'confirmed' as const, order: 840_000 }],
       ['spend', { kind: 'latest' as const }],
+      ['out', { kind: 'confirmed' as const, order: 840_001 }],
     ]);
     const frame = presentGraph({ ...input, chronology }, palette);
     expect(frame.nodes.find((node) => node.id === 'tx')?.chronology).toEqual({

@@ -286,9 +286,11 @@ it('batches resize and scroll measurements, follows annotation sizing, and clips
   ).toBe(true);
   transactionHeight = 240;
   inputHeight = 100;
+  const frame = vi.spyOn(window, 'requestAnimationFrame');
   resize();
   resize();
   fireEvent(window, new Event('resize'));
+  expect(frame).toHaveBeenCalledOnce();
   expect(curves(container)[0].getAttribute('d')).toContain('M 250 120');
   await draw();
   expect(curves(container)[0].getAttribute('d')).toBe('M 250 140 C 295 140, 295 160, 340 160');
@@ -356,6 +358,7 @@ it('measures only displayed rows after expansion and filtering, including a sele
 
 it('recalculates on opening and loaded input data, retains keyboard, annotation and navigation actions', async () => {
   const panel = fixture();
+  panel.onStateChange = vi.fn();
   const loaded = panel.workspace.chainData.transactions[TX_FUNDING];
   delete panel.workspace.chainData.transactions[TX_FUNDING];
   const { container, rerender } = render(<Harness panel={panel} open={false} />);
@@ -381,7 +384,12 @@ it('recalculates on opening and loaded input data, retains keyboard, annotation 
   rerender(<Harness panel={panel} />);
   await draw();
   expect(curves(container)[0].getAttribute('d')).toContain('M 250 130');
+  vi.mocked(panel.onSelect).mockClear();
   fireEvent.click(screen.getByRole('button', { name: 'Go to previous transaction for input 0' }));
+  expect(panel.onSelect).toHaveBeenCalledWith(`out:${TX_FUNDING}:0`);
+  expect(panel.onStateChange).toHaveBeenCalledWith(
+    expect.objectContaining({ transactionId: TX_FUNDING }),
+  );
   panel.selected = {
     id: `out:${TX_FUNDING}:0`,
     kind: 'output',
@@ -393,6 +401,18 @@ it('recalculates on opening and loaded input data, retains keyboard, annotation 
   await draw();
   expect(container.querySelectorAll('.transaction-flow-inputs .transaction-row')).toHaveLength(1);
   expect(screen.getByText('Newly created coins')).toBeTruthy();
+});
+
+it('opens OP_RETURN data independently of graph selection', () => {
+  const panel = fixture();
+  panel.workspace.chainData.transactions[TX_SPENDING].vout[0].scriptPubKey = { hex: '6a0141' };
+  const { container } = render(<Harness panel={panel} />);
+  const preview = container.querySelector('.op-return-data summary');
+  expect(preview).not.toBeNull();
+  fireEvent.click(preview!);
+  expect(panel.onSelect).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole('button', { name: /^Output 0:/ }), { key: 'Enter' });
+  expect(panel.onSelect).toHaveBeenCalledWith(`out:${TX_SPENDING}:0`);
 });
 
 it('keeps marker IDs panel-local and cancels observers, listeners and pending frames on unmount', async () => {

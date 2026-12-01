@@ -69,7 +69,7 @@ describe('grouped output interaction', () => {
     const onSelect = vi.fn();
     const onSelectOutputGroup = vi.fn();
 
-    render(
+    const view = (renderedNodes = nodes, renderedLinks = links) => (
       <GraphView
         adapterFactory={adapterFactory}
         toolbar={({ motionToggle, groupOutputsToggle }) => (
@@ -86,16 +86,17 @@ describe('grouped output interaction', () => {
             demo={false}
           />
         )}
-        nodes={nodes}
-        links={links}
+        nodes={renderedNodes}
+        links={renderedLinks}
         onSelect={onSelect}
         onSelectOutputGroup={onSelectOutputGroup}
         dimensions={3}
         sizeBy="value"
         glow
         fitToken={0}
-      />,
+      />
     );
+    const { rerender } = render(view());
 
     const controls = screen.getAllByRole('button');
     expect(controls.map((button) => button.getAttribute('aria-label'))).toEqual([
@@ -128,6 +129,13 @@ describe('grouped output interaction', () => {
 
     expect(screen.getByRole('dialog', { name: 'Multiple outputs' })).toBeTruthy();
     expect(screen.getByText('3 outputs')).toBeTruthy();
+    act(() => {
+      const point = { x: 40, y: 60, pointerType: 'mouse' as const };
+      events!.hover({ hit: { type: 'node', id: 'target' }, point });
+      events!.hover({ hit, point });
+      vi.advanceTimersByTime(320);
+    });
+    expect(screen.getByRole('dialog', { name: 'Multiple outputs' })).toBeTruthy();
     expect(screen.getByText(/values.*unavailable/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Select outputs' }));
     expect(onSelectOutputGroup).toHaveBeenNthCalledWith(1, ['output-1', 'output-2', 'output-3']);
@@ -136,6 +144,56 @@ describe('grouped output interaction', () => {
       events!.select({ hit, point: { x: 40, y: 60, pointerType: 'mouse' } });
     });
     expect(onSelectOutputGroup).toHaveBeenNthCalledWith(2, ['output-1', 'output-2', 'output-3']);
+    const groupLinks = frame!.links.filter(
+      (link) => link.source === group!.id || link.target === group!.id,
+    );
+    expect(groupLinks).toHaveLength(2);
+    for (const link of groupLinks)
+      act(() => {
+        events!.select({
+          hit: { type: 'link', id: link.id },
+          point: { x: 40, y: 60, pointerType: 'mouse' },
+        });
+      });
+    expect(onSelectOutputGroup.mock.calls.slice(2)).toEqual([
+      [['output-1', 'output-2', 'output-3']],
+      [['output-1', 'output-2', 'output-3']],
+    ]);
     expect(onSelect).not.toHaveBeenCalled();
+
+    act(() => {
+      events!.hover({ hit, point: { x: 40, y: 60, pointerType: 'mouse' } });
+      vi.advanceTimersByTime(320);
+    });
+    const additionalOutput = { ...nodes[1], id: 'output-4' };
+    rerender(
+      view(
+        [...nodes, additionalOutput],
+        [
+          ...links,
+          { id: 'create-4', source: 'source', target: additionalOutput.id, kind: 'creates' },
+          { id: 'spend-4', source: additionalOutput.id, target: 'target', kind: 'spends' },
+        ],
+      ),
+    );
+    expect(screen.getByText('4 outputs')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Select outputs' }));
+    expect(onSelectOutputGroup).toHaveBeenLastCalledWith([
+      'output-1',
+      'output-2',
+      'output-3',
+      'output-4',
+    ]);
+    act(() => {
+      events!.hover({ hit, point: { x: 40, y: 60, pointerType: 'mouse' } });
+      vi.advanceTimersByTime(320);
+    });
+    rerender(
+      view(
+        nodes.filter((n) => n.id !== 'output-3'),
+        links,
+      ),
+    );
+    expect(screen.queryByRole('dialog', { name: 'Multiple outputs' })).toBeNull();
   });
 });

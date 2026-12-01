@@ -529,6 +529,7 @@ export function GraphWorkbench({ workspace }: { workspace: WorkspaceController }
               }
               workspace={activeWorkspace}
               selectedWallet={selectedWallet}
+              operationInProgress={!!operation}
               addressHistory={addressHistory}
               addressHistoryLoad={addressHistoryLoad}
               addressBalance={addressBalance}

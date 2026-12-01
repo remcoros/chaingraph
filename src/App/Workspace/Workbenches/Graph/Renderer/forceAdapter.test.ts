@@ -538,13 +538,14 @@ describe('force adapter contract', () => {
     );
     adapter.dispose();
   });
-  it('lets a manual gesture or explicit fit cancel a focus waiting for its node', () => {
-    for (const cancel of ['gesture', 'fit']) {
+  it('cancels a focus waiting for its node through a gesture, explicit fit or cancelled request', () => {
+    for (const cancel of ['gesture', 'fit', 'request']) {
       const { adapter, graph, callbacks, pointer } = setup();
       adapter.update(frame(3));
       adapter.focus('later');
       if (cancel === 'gesture') pointer('wheel');
-      else adapter.fit();
+      else if (cancel === 'fit') adapter.fit();
+      else adapter.cancelFocus?.();
       const original = frame(3);
       adapter.update({
         ...original,
@@ -552,11 +553,48 @@ describe('force adapter contract', () => {
       });
       callbacks.onEngineTick();
       callbacks.onEngineStop();
-      expect(cameraMoves(graph)).toHaveLength(cancel === 'gesture' ? 0 : 2);
-      if (cancel === 'gesture') expect(cameraMoves(graph)).toHaveLength(0);
-      else expect(cameraMoves(graph).length).toBeGreaterThan(0);
+      expect(cameraMoves(graph)).toHaveLength(cancel === 'fit' ? 2 : 0);
       adapter.dispose();
     }
+  });
+
+  it('keeps focus tied to the requested member when a hidden frame is ungrouped', () => {
+    const { adapter, graph } = setup();
+    const flat = frame(3);
+    adapter.resize(0, 0);
+    adapter.update({
+      ...flat,
+      nodes: [
+        {
+          ...flat.nodes[0],
+          id: 'group',
+          shape: 'output-group',
+          group: { kind: 'multiple-outputs', memberIds: ['a'] },
+        },
+      ],
+      links: [],
+    });
+    adapter.focus('a');
+    adapter.update(flat);
+    adapter.resize(900, 600);
+    expect(cameraMoves(graph).at(-1)?.[1]).toEqual({ x: 20, y: 30, z: 40 });
+    adapter.dispose();
+  });
+
+  it('reframes a fitted viewport for a right toolbar but does not fit later topology automatically', () => {
+    const { adapter, graph, callbacks } = setup();
+    const data = frame(3);
+    adapter.update(data);
+    callbacks.onEngineStop();
+    adapter.fit();
+    const before = cameraMoves(graph).at(-1)?.[0];
+    adapter.resize(900, 600, 0, 160);
+    expect(cameraMoves(graph).at(-1)?.[0]).not.toEqual(before);
+    const fitted = cameraMoves(graph).length;
+    adapter.update({ ...data, nodes: [...data.nodes, { ...data.nodes[0], id: 'added' }] });
+    callbacks.onEngineStop();
+    expect(cameraMoves(graph)).toHaveLength(fitted);
+    adapter.dispose();
   });
   it('focuses the immediate neighborhood without including distant branches or moving again during edits', () => {
     const { adapter, graph, callbacks } = setup();

@@ -216,7 +216,7 @@ const TransactionFlowRow = memo(function TransactionFlowRow({
           const target = event.target;
           if (
             target instanceof Element &&
-            target.closest('.transaction-row-tools, .op-return-data button')
+            target.closest('.transaction-row-tools, .op-return-data')
           )
             return;
           if (actions.current.toggleSelection && (event.ctrlKey || event.metaKey))
@@ -794,17 +794,18 @@ function TransactionRows({
 // Panel lifetime preserves transaction choice and quick editors across selection kinds.
 export function useFlowPanelTransaction(props: Props) {
   const { workspace, selected, state, onStateChange } = props;
-  const {
-    network,
-    chainData: { transactions },
-  } = workspace;
-  const spends = useMemo(() => indexLoadedSpends(transactions), [transactions]);
+  const { network } = workspace;
+  const flowSelection =
+    selected?.kind === 'transaction' || selected?.kind === 'output' ? selected : undefined;
+  const transactions = flowSelection ? workspace.chainData.transactions : undefined;
+  const spends = useMemo(() => indexLoadedSpends(transactions ?? {}), [transactions]);
   const related = useMemo(
-    () => (selected ? relatedTransactions(transactions, selected, spends) : []),
-    [transactions, selected, spends],
+    () =>
+      transactions && flowSelection ? relatedTransactions(transactions, flowSelection, spends) : [],
+    [transactions, flowSelection, spends],
   );
   const previousOutputs = useMemo(
-    () => indexPreviousOutputs({ network, transactions }),
+    () => indexPreviousOutputs({ network, transactions: transactions ?? {} }),
     [transactions, network],
   );
   const [choice, setChoice] = useState('');

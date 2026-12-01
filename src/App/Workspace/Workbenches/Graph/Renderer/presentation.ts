@@ -184,7 +184,7 @@ export function createGraphNodePresenter(
             color: roleColor,
           }
         : undefined,
-      chronology: input.chronology?.get(node.id),
+      chronology: node.kind === 'transaction' ? input.chronology?.get(node.id) : undefined,
       indicator: unavailable ? '?' : undefined,
       color:
         selected || selectionRing

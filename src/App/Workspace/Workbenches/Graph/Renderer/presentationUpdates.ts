@@ -79,6 +79,16 @@ export class GraphPresentationUpdates {
     index: GraphPresentationIndex;
   };
 
+  outputGroupMembersForLink(id: string): readonly string[] | undefined {
+    const projection = this.previous;
+    const link = projection?.frame.links.find((candidate) => candidate.id === id);
+    if (!projection || !link) return undefined;
+    return (
+      projection.rendered.get(link.source)?.group?.memberIds ??
+      projection.rendered.get(link.target)?.group?.memberIds
+    );
+  }
+
   update(
     adapter: GraphAdapter,
     input: GraphPresentationInput,
