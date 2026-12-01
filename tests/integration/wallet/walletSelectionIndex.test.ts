@@ -119,6 +119,14 @@ describe('component-owned wallet selection indexes', () => {
         index,
       ).contextTransactionIds,
     ).toEqual([TX_FUNDING, TX_SPENDING]);
+    const related = (address: string) =>
+      walletRelatedRecords(
+        workspace,
+        walletRowWithContext(workspace, row(`addr:${address}`, 'address'), index),
+        index,
+      ).outputs;
+    expect(related(SECOND_ADDRESS)).toContain(`out:${TX_FUNDING}:1`);
+    expect(related(RECEIVE_ADDRESS)).not.toContain(`out:${TX_FUNDING}:1`);
   });
 
   it('resolves attached prevouts without inventing creating transactions', () => {

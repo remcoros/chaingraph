@@ -100,7 +100,16 @@ describe('capability results survive workspace format validation', () => {
       ...createWorkspace('Activity', 'mainnet'),
       wallets: {
         ...createWorkspace('Activity', 'mainnet').wallets,
-        definitions: [wallet],
+        definitions: [
+          {
+            ...wallet,
+            lastActivity: {
+              addedTransactionCount: 1,
+              refreshedTransactionCount: 2,
+              missingTransactionCount: 3,
+            },
+          },
+        ],
       },
     };
     const scanned = {
