@@ -355,6 +355,13 @@ function AnalysisWorkbenchView({
     [analysisScopeWorkspace, scopeMode, analysisScopeSelection, analysisScopeWallet],
   );
   const selectionUnavailable = (mode === 'context' && !hasSelection) || walletUnavailable;
+  const staleIds = useMemo(
+    () =>
+      new Set(
+        workspace.analysis.findings.filter((finding) => finding.stale).map((finding) => finding.id),
+      ),
+    [workspace.analysis.findings],
+  );
   const changed =
     scan &&
     (!analysisScanMatches(scan, workspace) ||
@@ -362,10 +369,7 @@ function AnalysisWorkbenchView({
       scan.scope.label !== scope.label ||
       JSON.stringify(scan.scope.txids) !== JSON.stringify(scope.txids) ||
       JSON.stringify(scan.options) !== JSON.stringify(options) ||
-      scan.findings.some(
-        (finding) =>
-          workspace.analysis.findings.find((current) => current.id === finding.id)?.stale,
-      ));
+      scan.findings.some((finding) => staleIds.has(finding.id)));
   const currentIds = scan ? new Set(scan.findings.map((finding) => finding.id)) : undefined;
   const currentFindings = workspace.analysis.findings.filter(
     (finding) => !currentIds || currentIds.has(finding.id),
@@ -482,6 +486,10 @@ function AnalysisWorkbenchView({
             'automatic',
           )
         : undefined;
+      if (pending.current !== controller || controller.signal.aborted) {
+        finishRun();
+        return;
+      }
       setRecovering(false);
       const snapshot = enriched?.workspace ?? workspace;
       const next = await scanAnalysis(snapshot, scope, options, controller.signal);
