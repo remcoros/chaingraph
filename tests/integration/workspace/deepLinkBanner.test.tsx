@@ -116,12 +116,14 @@ function setup({
   cached = false,
   workbench = 'graph',
   wallet = false,
+  network = 'mainnet',
 }: {
   cached?: boolean;
   workbench?: WorkbenchMode;
   wallet?: boolean;
+  network?: Parameters<typeof createWorkspace>[1];
 } = {}) {
-  const data = createWorkspace('Linked lookup fixture', 'mainnet');
+  const data = createWorkspace('Linked lookup fixture', network);
   data.view.workbench = workbench;
   if (cached)
     data.chainData.transactions[TX_FUNDING] = parseVerboseTransaction(transactions[TX_FUNDING]);
@@ -142,6 +144,15 @@ function setup({
   const view = render(<Harness />);
   return { ...view, id: data.id };
 }
+
+it('keeps a linked address pending and identifies the workspace network it needs', async () => {
+  setup({ network: 'testnet4' });
+  receive(RECEIVE_ADDRESS);
+  fireEvent.click(screen.getByTestId('deep-link-banner-ref'));
+  expect(await screen.findByText(/open a mainnet workspace/i)).toBeTruthy();
+  expect(screen.getByTestId('deep-link-banner')).toBeTruthy();
+  expect(fetch).not.toHaveBeenCalled();
+});
 function receive(ref: string) {
   act(() => {
     window.history.pushState(null, '', `/#?s=${ref}`);

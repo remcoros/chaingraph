@@ -36,9 +36,14 @@ export function DeepLinkBanner({ app, workspace }: DeepLinkBannerProps) {
       );
       return;
     }
-    const valid =
-      /^[0-9a-f]{64}(:\d+)?$/i.test(ref) || isAddressForNetwork(ref, app.activeWorkspace.network);
+    const network = app.activeWorkspace.network;
+    const valid = /^[0-9a-f]{64}(:\d+)?$/i.test(ref) || isAddressForNetwork(ref, network);
     if (!valid) {
+      const other = network === 'mainnet' ? 'testnet4' : 'mainnet';
+      if (isAddressForNetwork(ref, other)) {
+        app.setNotice(`Open a ${other} workspace to add this linked address.`);
+        return;
+      }
       app.setNotice('The link does not contain a valid transaction ID, output, or address.');
       return;
     }
