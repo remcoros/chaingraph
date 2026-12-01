@@ -148,6 +148,11 @@ describe('visible Wallet input planning', () => {
     workspace.chainData.transactions[child].vin = [{ txid: grandparent, vout: 0 }];
     expect(walletFlowSourceKey(workspace, walletId, child)).not.toBe(before);
     expect(walletFlowInputPlan(workspace, walletId, child, [input()]).transactionIds).toEqual([]);
+    const source = workspace.chainData.transactions[child];
+    delete workspace.chainData.transactions[child];
+    expect(walletFlowSourceKey(workspace, walletId, child)).toBe('');
+    expect(walletFlowInputPlan(workspace, walletId, child, [input()]).refs).toEqual([]);
+    workspace.chainData.transactions[child] = source;
     workspace.wallets.definitions = [];
     expect(walletFlowSourceKey(workspace, walletId, child)).toBe('');
     expect(walletFlowInputPlan(workspace, walletId, child, [input()]).refs).toEqual([]);

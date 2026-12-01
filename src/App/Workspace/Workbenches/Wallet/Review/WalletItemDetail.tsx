@@ -1,5 +1,5 @@
 import { Amount } from '../../../../Controls/Display/Amount';
-import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -262,6 +262,7 @@ function WalletDetailFrame({
   const [chosenContext, setChosenContext] = useState('');
   const [flowOpen, setFlowOpen] = useState(row.kind === 'transaction');
   const flowId = useId();
+  const flowSummary = useRef<HTMLElement>(null);
   const [evidenceLimits, setEvidenceLimits] = useState({
     inputs: 20,
     outputs: 20,
@@ -970,6 +971,7 @@ function WalletDetailFrame({
           open={flowOpen}
         >
           <summary
+            ref={flowSummary}
             onClick={(event) => {
               event.preventDefault();
               setFlowOpen(!flowOpen);
@@ -1096,9 +1098,15 @@ function WalletDetailFrame({
                 <Amount as="dd" value={row.walletTransaction.feeSats} />
               </div>
             </dl>
-            {row.walletTransaction.missingInputCount > 0 && (
-              <button disabled={!canLoadChainData || busy} onClick={() => setFlowOpen(true)}>
-                Load inputs ({row.walletTransaction.missingInputCount})
+            {context && row.walletTransaction.missingInputCount > 0 && (
+              <button
+                aria-controls={flowId}
+                onClick={() => {
+                  setFlowOpen(true);
+                  flowSummary.current?.focus();
+                }}
+              >
+                View inputs ({row.walletTransaction.missingInputCount} missing)
               </button>
             )}
             {!row.walletTransaction.transaction && (

@@ -2566,11 +2566,15 @@
 }
 .wallet-address-balance {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: 4px;
 }
+.wallet-address-balance .bitcoin-amount,
 .wallet-address-facts dd > .wallet-address-balance-caption {
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .wallet-address-balance-caption > span {
   text-transform: lowercase;
