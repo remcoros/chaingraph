@@ -1,5 +1,5 @@
-# Deny by default: credentials, local workspaces, Git metadata and test output
-# never enter the build context, including when untracked in the repository.
+# Include the source trees and explicitly shipped public assets. Keep local
+# files outside these inputs, especially credentials and workspace backups.
 **
 !Dockerfile
 !.dockerignore
@@ -16,11 +16,22 @@
 !server/
 !server/**
 !public/
-!public/**
+public/**
+!public/favicon.svg
+!public/examples/bip329/README.md
+!public/examples/bip329/bluewallet.jsonl
+!public/examples/bip329/btcpay.jsonl
+!public/examples/bip329/generic.jsonl
+!public/examples/bip329/keeper.jsonl
+!public/examples/bip329/review-cases.jsonl
+!public/examples/bip329/sparrow.jsonl
 !scripts/
 !scripts/check-react-compiler.mjs
+**/.git
+**/.cookie
 **/.env
 **/.env.*
+**/*.chaingraph
 **/*.pem
 **/*.key
 **/*.test.ts
