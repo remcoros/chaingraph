@@ -20,6 +20,7 @@ import { NetworkRegistry } from './networks';
 
 const hash = 'a'.repeat(64),
   otherHash = 'b'.repeat(64);
+const testnet4Genesis = '00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043';
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -61,7 +62,7 @@ async function fixture(
       rpc.method === 'getblockchaininfo'
         ? { chain: options.chain ?? 'testnet4', blocks: 123 }
         : rpc.method === 'getblockhash'
-          ? hash
+          ? testnet4Genesis
           : { txid: hash };
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ id: rpc.id, result }));
@@ -87,7 +88,7 @@ async function fixture(
           rpc.method === 'server.version'
             ? ['mock', '1.4']
             : rpc.method === 'server.features'
-              ? { genesis_hash: options.genesis ?? hash }
+              ? { genesis_hash: options.genesis ?? testnet4Genesis }
               : rpc.method === 'server.ping'
                 ? null
                 : [];
@@ -250,7 +251,7 @@ describe('read-only proxy', () => {
           }
           if (incompatible === 'hash' && rpc.method === 'server.features') {
             socket.write(
-              `${JSON.stringify({ id: rpc.id, result: { genesis_hash: hash, hash_function: 'sha512' } })}\n`,
+              `${JSON.stringify({ id: rpc.id, result: { genesis_hash: testnet4Genesis, hash_function: 'sha512' } })}\n`,
             );
             return true;
           }
@@ -299,35 +300,55 @@ describe('read-only proxy', () => {
     expect(await (await f.rpc('getblockchaininfo', [], 'core')).json()).toEqual({
       error: 'Bitcoin RPC authentication cookie is malformed',
     });
+    await writeFile(cookie, `${authentication}${' '.repeat(4096)}`);
+    expect(await (await f.rpc('getblockchaininfo', [], 'core')).json()).toEqual({
+      error: 'Bitcoin RPC authentication cookie is malformed',
+    });
+    await rm(cookie);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    cleanups.push(() => {
+      log.mockRestore();
+    });
+    const missing = await f.rpc('getblockchaininfo', [], 'core');
+    expect(missing.status).toBe(502);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(cookie);
+    expect(log.mock.calls.map(([record]) => JSON.parse(record))).toContainEqual(
+      expect.objectContaining({ operation: 'read-authentication-cookie', errorCode: 'ENOENT' }),
+    );
     expect(f.coreCalls).toHaveLength(sent);
   });
   it('multiplexes fragmented replies and ignores notifications', async () => {
     const f = await fixture({
       electrum: (rpc, socket) => {
         if (rpc.method !== 'blockchain.transaction.get') return false;
-        const payload = `${JSON.stringify({ method: 'blockchain.headers.subscribe', params: [{}] })}\n${JSON.stringify({ id: rpc.id, result: rpc.params[0] })}\n`;
-        socket.write(payload.slice(0, 9));
-        setTimeout(() => socket.write(payload.slice(9)), rpc.params[0] === hash ? 15 : 30);
+        const payload = Buffer.from(
+          `${JSON.stringify({ method: 'blockchain.headers.subscribe', params: [{}] })}\n${JSON.stringify({ id: rpc.id, result: `${rpc.params[0]} test é` })}\n`,
+        );
+        const split = payload.indexOf(Buffer.from('é')) + 1;
+        socket.write(payload.subarray(0, split));
+        setTimeout(() => socket.write(payload.subarray(split)), rpc.params[0] === hash ? 15 : 30);
         return true;
       },
     });
     // Fragmentation must remain valid on a single stream: issue these sequentially.
     expect(await (await f.rpc('blockchain.transaction.get', [hash])).json()).toEqual({
-      result: hash,
+      result: `${hash} test é`,
     });
     expect(await (await f.rpc('blockchain.transaction.get', [otherHash])).json()).toEqual({
-      result: otherHash,
+      result: `${otherHash} test é`,
     });
     expect(f.electrumCalls.filter((x) => x.method === 'server.version')).toHaveLength(1);
   });
   it('matches out-of-order response IDs on the shared connection', async () => {
+    const replies: (() => void)[] = [];
     const f = await fixture({
+      env: { UPSTREAM_REQUEST_TIMEOUT_MS: '2000' },
       electrum: (rpc, socket) => {
         if (rpc.method !== 'blockchain.transaction.get') return false;
-        setTimeout(
-          () => socket.write(`${JSON.stringify({ id: rpc.id, result: rpc.params[0] })}\n`),
-          rpc.params[0] === hash ? 30 : 5,
+        replies.unshift(() =>
+          socket.write(`${JSON.stringify({ id: rpc.id, result: rpc.params[0] })}\n`),
         );
+        if (replies.length === 2) for (const reply of replies) reply();
         return true;
       },
     });
@@ -366,11 +387,13 @@ describe('read-only proxy', () => {
       env: { MAX_RESPONSE_BYTES: '1024', MAX_ADDRESS_HISTORY_TXS: '1' },
       electrum: (rpc, socket) => {
         if (rpc.method === 'blockchain.transaction.get') {
-          socket.write(`${JSON.stringify({ id: rpc.id, result: 'x'.repeat(2000) })}\n`);
+          socket.write('x'.repeat(800));
+          setTimeout(() => socket.write('x'.repeat(300)), 5);
           return true;
         }
         if (rpc.method === 'blockchain.scripthash.get_history') {
-          socket.write(`${JSON.stringify({ id: rpc.id, result: [{}, {}] })}\n`);
+          const result = rpc.params[0] === hash ? [{}, {}] : {};
+          socket.write(`${JSON.stringify({ id: rpc.id, result })}\n`);
           return true;
         }
         return false;
@@ -382,6 +405,7 @@ describe('read-only proxy', () => {
       error: 'Address history exceeds configured transaction limit',
       code: 'address_history_limit',
     });
+    expect((await f.rpc('blockchain.scripthash.get_history', [otherHash])).status).toBe(502);
     expect((await f.rpc('blockchain.transaction.get', [hash])).status).toBe(413);
   });
   it('sanitizes upstream errors containing secrets and enforces Core size/timeout limits', async () => {
@@ -392,7 +416,7 @@ describe('read-only proxy', () => {
           res.end(
             JSON.stringify({
               id: rpc.id,
-              error: { message: 'password=secret http://private.example' },
+              error: { code: -1, message: 'password=secret http://private.example' },
             }),
           );
           return true;
@@ -432,12 +456,53 @@ describe('read-only proxy', () => {
       error: 'Bitcoin RPC rejected the request',
     });
   });
+  it('keeps malformed Core response bodies out of the API and logs', async () => {
+    const body = 'SYNTHETIC';
+    const f = await fixture({
+      core: (rpc, res) => {
+        if (rpc.method !== 'getrawtransaction') return false;
+        res.end(body);
+        return true;
+      },
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    cleanups.push(() => {
+      log.mockRestore();
+    });
+    const response = await f.rpc('getrawtransaction', [hash], 'core');
+    expect(response.status).toBe(502);
+    expect(await response.text()).not.toContain(body);
+    expect(log).toHaveBeenCalled();
+    expect(JSON.stringify(log.mock.calls)).not.toContain(body);
+  });
+  it('rejects malformed or contradictory Core envelopes and accepts legacy null errors', async () => {
+    const replies = [
+      { result: hash, error: false },
+      { result: hash, error: { code: -1, message: 'Cannot look up transaction' } },
+      { result: hash, error: null },
+    ];
+    const f = await fixture({
+      core: (rpc, res) => {
+        if (rpc.method !== 'getrawtransaction') return false;
+        res.end(JSON.stringify({ id: rpc.id, ...replies.shift() }));
+        return true;
+      },
+    });
+    for (let i = 0; i < 2; i++) {
+      const response = await f.rpc('getrawtransaction', [hash], 'core');
+      expect(response.status).toBe(502);
+      expect(await response.json()).toMatchObject({ error: 'Invalid Bitcoin RPC response' });
+    }
+    expect(await (await f.rpc('getrawtransaction', [hash], 'core')).json()).toEqual({
+      result: hash,
+    });
+  });
   it('reports rejected Core authentication without forwarding its HTTP body', async () => {
     const f = await fixture({
       core: (rpc, res) => {
         if (rpc.method !== 'getrawtransaction') return false;
         res.writeHead(401);
-        res.end('private endpoint and credential details');
+        res.flushHeaders();
         return true;
       },
     });
@@ -474,6 +539,27 @@ describe('read-only proxy', () => {
     expect(await (await f.rpc('blockchain.transaction.get', [hash])).json()).toEqual({
       error: 'Invalid Electrum response',
     });
+    expect((await f.rpc('blockchain.transaction.get', [hash])).status).toBe(200);
+    expect(f.electrumCalls.filter((x) => x.method === 'server.version')).toHaveLength(2);
+  });
+  it('fails and reconnects promptly after an Electrum reply without a usable ID', async () => {
+    const replies = [
+      { id: null, error: { code: -32600, message: 'Invalid request' } },
+      { result: hash },
+      { id: '1', result: hash },
+    ];
+    const f = await fixture({
+      electrum: (rpc, socket) => {
+        if (rpc.method !== 'blockchain.transaction.get' || !replies.length) return false;
+        socket.write(`${JSON.stringify(replies.shift())}\n`);
+        return true;
+      },
+    });
+    for (let i = 0; i < 3; i++) {
+      const response = await f.rpc('blockchain.transaction.get', [hash]);
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({ error: 'Invalid Electrum response' });
+    }
     expect((await f.rpc('blockchain.transaction.get', [hash])).status).toBe(200);
   });
 });
@@ -524,6 +610,30 @@ describe('configuration and resource bounds', () => {
     await active;
     await expect(limiter.run(async () => 'next')).resolves.toBe('next');
   });
+  it.each([false, true])(
+    'skips cancelled work after granting a slot (queued: %s)',
+    async (queue) => {
+      const limiter = new Limiter(1, 1, 1000);
+      let release!: () => void;
+      const blockingWork = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const blocker = queue ? limiter.run(() => blockingWork) : undefined;
+      await Promise.resolve();
+      const controller = new AbortController();
+      const fn = vi.fn(async () => 'cancelled work');
+      const pending = limiter.run(fn, controller.signal);
+      const cancelled = expect(pending).rejects.toMatchObject({ status: 408 });
+      if (queue) {
+        release();
+        queueMicrotask(() => controller.abort());
+      } else controller.abort();
+      await cancelled;
+      await blocker;
+      expect(fn).not.toHaveBeenCalled();
+      await expect(limiter.run(async () => 'next')).resolves.toBe('next');
+    },
+  );
   it('does not reopen a closed Electrum client', async () => {
     const f = await fixture();
     const client = new ElectrumClient(f.config);
@@ -552,25 +662,41 @@ describe('configuration and resource bounds', () => {
     await expect(client.call('server.version', [], hash)).rejects.toThrow('connection timed out');
   });
   it('keeps cancelled Electrum work within concurrency limits until its reply or deadline', async () => {
+    let markSent!: (reply: () => void) => void;
+    const sent = new Promise<() => void>((resolve) => {
+      markSent = resolve;
+    });
     const f = await fixture({
-      env: { FULCRUM_MAX_CONCURRENCY: '1', FULCRUM_MAX_PENDING: '0' },
+      env: {
+        FULCRUM_MAX_CONCURRENCY: '1',
+        FULCRUM_MAX_PENDING: '0',
+        UPSTREAM_REQUEST_TIMEOUT_MS: '2000',
+      },
       electrum: (rpc, socket) => {
         if (rpc.method !== 'blockchain.transaction.get') return false;
-        setTimeout(() => socket.write(`${JSON.stringify({ id: rpc.id, result: hash })}\n`), 80);
+        markSent(() => socket.write(`${JSON.stringify({ id: rpc.id, result: hash })}\n`));
         return true;
       },
     });
     const client = new ElectrumClient(f.config);
     cleanups.push(() => client.close());
-    await client.call('server.version', [], hash);
+    await client.call('server.version', [], testnet4Genesis);
     const controller = new AbortController();
-    const running = client.call('blockchain.transaction.get', [hash], hash, controller.signal);
+    const running = client.call(
+      'blockchain.transaction.get',
+      [hash],
+      testnet4Genesis,
+      controller.signal,
+    );
     const cancelled = expect(running).rejects.toThrow('cancelled');
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    const reply = await sent;
     controller.abort();
-    await expect(client.call('server.version', [], hash)).rejects.toThrow('busy');
+    await expect(client.call('server.version', [], testnet4Genesis)).rejects.toThrow('busy');
+    reply();
     await cancelled;
-    await expect(client.call('server.version', [], hash)).resolves.toEqual(['mock', '1.4']);
+    await vi.waitFor(async () =>
+      expect(await client.call('server.version', [], testnet4Genesis)).toEqual(['mock', '1.4']),
+    );
   });
 });
 

@@ -47,6 +47,7 @@ export class Limiter {
   async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     await this.acquire(signal);
     try {
+      if (signal?.aborted) throw new SafeError('Request cancelled', 408);
       return await fn();
     } finally {
       this.active--;

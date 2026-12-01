@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import type { NetworkConfig } from './config';
@@ -11,6 +12,32 @@ import { logFailure } from './logging';
  * written to such a stale socket fails with ECONNRESET and `reusedSocket`
  * set. Only that exact transport condition is eligible for one retry. */
 class StaleSocketReset extends Error {}
+
+const MAX_COOKIE_BYTES = 4096;
+
+async function readAuthenticationCookie(path: string, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    signal.throwIfAborted();
+    if (!(await file.stat()).isFile())
+      throw new SafeError('Bitcoin RPC authentication cookie is malformed');
+    const bytes = Buffer.alloc(MAX_COOKIE_BYTES + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      signal.throwIfAborted();
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    signal.throwIfAborted();
+    if (length > MAX_COOKIE_BYTES)
+      throw new SafeError('Bitcoin RPC authentication cookie is malformed');
+    return bytes.toString('utf8', 0, length).trim();
+  } finally {
+    await file.close();
+  }
+}
 
 export class CoreClient {
   private limiter: Limiter;
@@ -43,23 +70,24 @@ export class CoreClient {
       let auth: string;
       try {
         auth = this.config.coreCookieFile
-          ? (
-              await readFile(this.config.coreCookieFile, { encoding: 'utf8', signal: combined })
-            ).trim()
+          ? await readAuthenticationCookie(this.config.coreCookieFile, combined)
           : `${this.config.coreUser}:${this.config.corePassword}`;
+        combined.throwIfAborted();
       } catch (error) {
+        if (combined.aborted)
+          throw new SafeError('Bitcoin RPC request timed out or was cancelled', 504);
+        if (error instanceof SafeError) throw error;
         logFailure({
           component: 'bitcoin-rpc',
           operation: 'read-authentication-cookie',
           network: this.config.network,
-          error,
+          error: Object.assign(new Error('Could not read Bitcoin RPC authentication cookie'), {
+            code: (error as NodeJS.ErrnoException).code,
+          }),
         });
         throw new SafeError('Bitcoin RPC authentication unavailable');
       }
-      if (
-        this.config.coreCookieFile &&
-        (Buffer.byteLength(auth) > 4096 || !/^[^:\s]+:[^\s]+$/.test(auth))
-      )
+      if (this.config.coreCookieFile && !/^[^:\s]+:[^\s]+$/.test(auth))
         throw new SafeError('Bitcoin RPC authentication cookie is malformed');
       const id = ++this.id;
       const body = JSON.stringify({ jsonrpc: '2.0', id, method, params });
@@ -75,17 +103,26 @@ export class CoreClient {
           if (!(error instanceof StaleSocketReset) || combined.aborted || this.closed) throw error;
           text = await this.post(auth, body, combined, false);
         }
-        const value = JSON.parse(text);
-        if (!value || value.id !== id || typeof value !== 'object')
+        let value;
+        try {
+          value = JSON.parse(text);
+        } catch {
+          // JSON parser diagnostics can contain excerpts of the upstream response.
           throw new SafeError('Invalid Bitcoin RPC response');
-        if (value.error) {
-          const rpcCode =
-            typeof value.error === 'object' &&
-            value.error !== null &&
-            typeof value.error.code === 'number'
-              ? value.error.code
-              : undefined;
-          if (method === 'getrawtransaction' && params[1] === 2 && rpcCode === -32603)
+        }
+        if (!value || typeof value !== 'object' || Array.isArray(value) || value.id !== id)
+          throw new SafeError('Invalid Bitcoin RPC response');
+        const hasResult = Object.hasOwn(value, 'result');
+        if (value.error !== undefined && value.error !== null) {
+          if (
+            typeof value.error !== 'object' ||
+            Array.isArray(value.error) ||
+            !Number.isSafeInteger(value.error.code) ||
+            typeof value.error.message !== 'string' ||
+            (hasResult && value.result !== null)
+          )
+            throw new SafeError('Invalid Bitcoin RPC response');
+          if (method === 'getrawtransaction' && params[1] === 2 && value.error.code === -32603)
             throw new SafeError(
               'Bitcoin RPC previous-output data is unavailable',
               502,
@@ -93,7 +130,7 @@ export class CoreClient {
             );
           throw new SafeError('Bitcoin RPC rejected the request');
         }
-        if (!Object.hasOwn(value, 'result')) throw new SafeError('Invalid Bitcoin RPC response');
+        if (!hasResult) throw new SafeError('Invalid Bitcoin RPC response');
         return value.result;
       } catch (error) {
         if (error instanceof SafeError) throw error;
@@ -135,6 +172,11 @@ export class CoreClient {
         (response) => {
           responded = true;
           clearTimeout(connectTimer);
+          if (response.statusCode === 401 || response.statusCode === 403) {
+            reject(new SafeError('Bitcoin RPC authentication failed'));
+            response.destroy();
+            return;
+          }
           const chunks: Buffer[] = [];
           let size = 0;
           response.on('data', (chunk: Buffer) => {
@@ -149,10 +191,6 @@ export class CoreClient {
           });
           response.on('error', reject);
           response.on('end', () => {
-            if (response.statusCode === 401 || response.statusCode === 403) {
-              reject(new SafeError('Bitcoin RPC authentication failed'));
-              return;
-            }
             if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
               reject(new SafeError('Bitcoin RPC request failed'));
               return;
@@ -192,7 +230,12 @@ export class CoreClient {
     } | null;
     if (!info || info.chain !== (this.config.network === 'mainnet' ? 'main' : 'testnet4'))
       throw new SafeError('Bitcoin RPC network does not match the configured network', 503);
-    if (!Number.isSafeInteger(info.blocks) || Number(info.blocks) < 0)
+    if (
+      typeof info.blocks !== 'number' ||
+      !Number.isInteger(info.blocks) ||
+      info.blocks < 0 ||
+      info.blocks > 0x7fffffff
+    )
       throw new SafeError('Invalid Bitcoin chain status');
     return info as { chain: string; blocks: number };
   }

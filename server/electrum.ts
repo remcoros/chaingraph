@@ -17,7 +17,8 @@ export class ElectrumClient {
   private connecting?: Promise<void>;
   private pending = new Map<number, Pending>();
   private id = 0;
-  private buffer = '';
+  private buffer?: Buffer;
+  private bufferedBytes = 0;
   private closed = false;
   private genesis?: string;
   private version: unknown;
@@ -35,7 +36,8 @@ export class ElectrumClient {
     this.socket = undefined;
     this.genesis = undefined;
     this.version = undefined;
-    this.buffer = '';
+    this.buffer = undefined;
+    this.bufferedBytes = 0;
     for (const pending of this.pending.values()) {
       pending.cleanup();
       pending.reject(error);
@@ -43,35 +45,78 @@ export class ElectrumClient {
     this.pending.clear();
     socket.destroy();
   }
-  private receive(socket: net.Socket, chunk: string) {
+  private receive(socket: net.Socket, chunk: Buffer) {
     if (this.socket !== socket) return;
-    this.buffer += chunk;
-    let newline: number;
-    while ((newline = this.buffer.indexOf('\n')) >= 0) {
-      const line = this.buffer.slice(0, newline);
-      this.buffer = this.buffer.slice(newline + 1);
-      if (Buffer.byteLength(line) > this.config.maxResponseBytes) {
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(0x0a, offset);
+      const end = newline < 0 ? chunk.length : newline;
+      const size = this.bufferedBytes + end - offset;
+      if (size > this.config.maxResponseBytes) {
         this.fail(socket, new SafeError('Upstream response exceeds configured size limit', 413));
         return;
       }
+      let line = chunk.subarray(offset, end);
+      if (this.buffer || newline < 0) {
+        // Grow geometrically for fragmented frames. Complete frames in a single
+        // chunk need no copy, and processed bytes are released after each line.
+        if (!this.buffer || this.buffer.length < size) {
+          const capacity = Math.min(
+            this.config.maxResponseBytes,
+            Math.max(size, 1024, (this.buffer?.length ?? 0) * 2),
+          );
+          const expanded = Buffer.alloc(capacity);
+          this.buffer?.copy(expanded, 0, 0, this.bufferedBytes);
+          this.buffer = expanded;
+        }
+        line.copy(this.buffer, this.bufferedBytes);
+        this.bufferedBytes = size;
+        if (newline < 0) return;
+        line = this.buffer.subarray(0, size);
+        this.buffer = undefined;
+        this.bufferedBytes = 0;
+      }
+      offset = end + 1;
       try {
-        const message = JSON.parse(line);
-        if (!message || typeof message !== 'object' || Array.isArray(message)) throw new Error();
-        if (message.id === undefined || message.id === null) continue; // Subscription notifications carry no request result.
-        const pending = this.pending.get(message.id);
-        if (!pending) continue;
-        this.pending.delete(message.id);
-        pending.cleanup();
-        if (message.error) pending.reject(new SafeError('Electrum rejected the request'));
-        else if (Object.hasOwn(message, 'result')) pending.resolve(message.result);
-        else pending.reject(new SafeError('Invalid Electrum response'));
+        this.receiveReply(line);
       } catch {
         this.fail(socket, new SafeError('Invalid Electrum response'));
         return;
       }
     }
-    if (Buffer.byteLength(this.buffer) > this.config.maxResponseBytes)
-      this.fail(socket, new SafeError('Upstream response exceeds configured size limit', 413));
+  }
+  private receiveReply(line: Buffer) {
+    const message = JSON.parse(line.toString('utf8'));
+    if (!message || typeof message !== 'object' || Array.isArray(message)) throw new Error();
+    const hasResult = Object.hasOwn(message, 'result');
+    const hasError = Object.hasOwn(message, 'error');
+    if (
+      (message.id === undefined || message.id === null) &&
+      typeof message.method === 'string' &&
+      !hasResult &&
+      !hasError
+    )
+      return;
+    if (!Number.isSafeInteger(message.id)) throw new Error();
+    const error = message.error;
+    const failed = error !== undefined && error !== null;
+    const valid = failed
+      ? typeof error === 'object' &&
+        !Array.isArray(error) &&
+        Number.isSafeInteger(error.code) &&
+        typeof error.message === 'string' &&
+        (!hasResult || message.result === null)
+      : hasResult;
+    const pending = this.pending.get(message.id);
+    if (!pending) {
+      if (!valid) throw new Error();
+      return; // Well-formed replies to completed requests may arrive late.
+    }
+    this.pending.delete(message.id);
+    pending.cleanup();
+    if (!valid) pending.reject(new SafeError('Invalid Electrum response'));
+    else if (failed) pending.reject(new SafeError('Electrum rejected the request'));
+    else pending.resolve(message.result);
   }
   private raw(method: string, params: unknown[], signal?: AbortSignal): Promise<unknown> {
     const socket = this.socket;
@@ -116,10 +161,11 @@ export class ElectrumClient {
           })
         : net.connect({ host, port });
       this.socket = socket;
-      socket.setEncoding('utf8');
       socket.setNoDelay(true);
       socket.setKeepAlive(true, 30000);
-      socket.on('data', (chunk) => this.receive(socket, String(chunk)));
+      socket.on('data', (chunk) =>
+        this.receive(socket, typeof chunk === 'string' ? Buffer.from(chunk) : chunk),
+      );
       socket.on('error', (error) => {
         logFailure({
           component: 'electrum',
@@ -206,16 +252,15 @@ export class ElectrumClient {
       const result = await this.raw(method, params, signal);
       if (method === 'server.ping' && result !== null)
         throw new SafeError('Invalid Electrum ping response');
-      if (
-        method === 'blockchain.scripthash.get_history' &&
-        Array.isArray(result) &&
-        result.length > this.config.maxHistory
-      )
-        throw new SafeError(
-          'Address history exceeds configured transaction limit',
-          413,
-          'address_history_limit',
-        );
+      if (method === 'blockchain.scripthash.get_history') {
+        if (!Array.isArray(result)) throw new SafeError('Invalid Electrum response');
+        if (result.length > this.config.maxHistory)
+          throw new SafeError(
+            'Address history exceeds configured transaction limit',
+            413,
+            'address_history_limit',
+          );
+      }
       return result;
     }, signal);
   }
