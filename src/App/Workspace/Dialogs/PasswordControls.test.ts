@@ -142,6 +142,11 @@ describe('password dialog markup without a browser', () => {
       const buttons = [...html.matchAll(/<button\b[^>]*>/g)].map(([value]) => value);
       expect(buttons.length).toBeGreaterThan(count);
       expect(buttons.every((button) => button.includes('type="button"'))).toBe(true);
+      const revealButtons = buttons.filter((button) =>
+        /aria-label="Show (?:password|confirmation)/i.test(button),
+      );
+      expect(revealButtons).toHaveLength(count);
+      expect(revealButtons.every((button) => !/tabindex="-/i.test(button))).toBe(true);
     },
   );
 });

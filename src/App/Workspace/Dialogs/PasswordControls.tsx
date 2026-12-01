@@ -115,7 +115,6 @@ export function PasswordField({
           className="icon-button"
           aria-label={`${visible ? 'Hide' : 'Show'} ${label === 'Confirm password' ? 'confirmation' : 'password'}`}
           aria-pressed={visible}
-          tabIndex={-1}
           title={`${visible ? 'Hide' : 'Show'} ${label === 'Confirm password' ? 'confirmation' : 'password'}`}
           disabled={disabled}
           onClick={() => setVisible((current) => !current)}
