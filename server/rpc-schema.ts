@@ -50,7 +50,7 @@ const methods: Record<string, z.ZodType> = {
     z.union([z.boolean(), z.literal(0), z.literal(1), z.literal(2)]).optional(),
     hash.optional(),
   ]),
-  'core:getblockhash': z.tuple([index]),
+  'core:getblockhash': z.tuple([index.max(0x7fffffff)]),
   'core:getblockheader': z.tuple([hash, z.boolean().optional()]),
   'core:getblock': z.tuple([
     hash,

@@ -24,6 +24,11 @@ Deeper topic notes: [encryption and storage](encryption-and-storage.md),
 
 ## Bitcoin protocol and Core RPC
 
+The network check uses the published mainnet and testnet4 genesis hashes.
+The proxy accepts block heights through Bitcoin Core's signed 32-bit bound.
+[Bitcoin Core chain parameters](https://github.com/bitcoin/bitcoin/blob/v31.0/src/kernel/chainparams.cpp)
+[Bitcoin Core `getblockhash`](https://github.com/bitcoin/bitcoin/blob/v31.0/src/rpc/blockchain.cpp#L529-L555)
+
 | Source                                                                                                                                                                                                                                                | Applied                                                                                                                                                               |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Core `getblockchaininfo`](https://bitcoincore.org/en/doc/30.0.0/rpc/blockchain/getblockchaininfo/)                                                                                                                                                   | Chain identity check before every proxied request (`main`/`testnet4`)                                                                                                 |

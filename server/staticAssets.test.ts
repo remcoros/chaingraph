@@ -19,6 +19,13 @@ const assets = {
   'assets/workspaceCodec.worker-Ab12_-cd.js': 'self.onmessage = () => {};',
   'assets/font-Ab12_-cd.woff2': 'synthetic-font',
 };
+const indexHtml = '<html>public application fixture</html>';
+const revalidatedAssets = {
+  'favicon.svg': '<svg></svg>',
+  'assets/unversioned.js': 'export const value = 2;',
+  'outside-Ab12_-cd.js': 'export const value = 3;',
+  'assets/help-Ab12_-cd.html': '<html>public help fixture</html>',
+};
 
 beforeAll(async () => {
   temporaryDirectory = await mkdtemp(path.join(tmpdir(), 'chaingraph-static-assets-'));
@@ -28,11 +35,8 @@ beforeAll(async () => {
   await mkdir(path.join(directory, 'assets'), { recursive: true });
   for (const [file, content] of Object.entries({
     ...assets,
-    'index.html': '<html>public application fixture</html>',
-    'favicon.svg': '<svg></svg>',
-    'assets/unversioned.js': 'export const value = 2;',
-    'outside-Ab12_-cd.js': 'export const value = 3;',
-    'assets/help-Ab12_-cd.html': '<html>public help fixture</html>',
+    ...revalidatedAssets,
+    'index.html': indexHtml,
     '.private.js': 'synthetic hidden asset must not be served',
   })) {
     await writeFile(path.join(directory, file), content);
@@ -71,21 +75,19 @@ it('allows long-lived reuse of hashed build assets, including workers and query 
 it('revalidates the application document, client routes and missing asset fallbacks', async () => {
   for (const route of ['/', '/index.html', '/workspace/fixture', '/assets/missing-Ab12_-cd.js']) {
     const response = await fetch(`${base}${route}`);
+    expect(response.status, route).toBe(200);
     expect(response.headers.get('content-type'), route).toMatch(/text\/html/);
     expect(response.headers.get('cache-control'), route).toBe('no-cache');
+    expect(await response.text(), route).toBe(indexHtml);
   }
 });
 
 it('keeps unversioned files, files outside assets and HTML out of the immutable cache', async () => {
-  for (const file of [
-    'favicon.svg',
-    'assets/unversioned.js',
-    'outside-Ab12_-cd.js',
-    'assets/help-Ab12_-cd.html',
-  ]) {
+  for (const [file, content] of Object.entries(revalidatedAssets)) {
     const response = await fetch(`${base}/${file}`);
     expect(response.status, file).toBe(200);
     expect(response.headers.get('cache-control'), file).toBe('no-cache');
+    expect(await response.text(), file).toBe(content);
   }
 });
 
@@ -99,11 +101,16 @@ it('serves updated HTML after revalidation instead of retaining the previous dep
   expect(unchanged.headers.get('cache-control')).toBe('no-cache');
 
   const updated = '<html>updated public application deployment fixture</html>';
-  await writeFile(path.join(directory, 'index.html'), updated);
-  const response = await fetch(`${base}/workspace/fixture`, { headers, cache: 'no-cache' });
-  expect(response.status).toBe(200);
-  expect(response.headers.get('cache-control')).toBe('no-cache');
-  expect(await response.text()).toBe(updated);
+  const index = path.join(directory, 'index.html');
+  await writeFile(index, updated);
+  try {
+    const response = await fetch(`${base}/workspace/fixture`, { headers, cache: 'no-cache' });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-cache');
+    expect(await response.text()).toBe(updated);
+  } finally {
+    await writeFile(index, indexHtml);
+  }
 });
 
 it('never stores API discovery or API error responses', async () => {
@@ -120,5 +127,17 @@ it('keeps hidden files inaccessible while serving the application fallback from 
   expect(response.status).toBe(200);
   expect(response.headers.get('content-type')).toMatch(/text\/html/);
   expect(response.headers.get('cache-control')).toBe('no-cache');
-  expect(await response.text()).not.toContain('synthetic hidden asset must not be served');
+  expect(await response.text()).toBe(indexHtml);
+});
+
+it('returns a not-found response when the built application document is missing', async () => {
+  const index = path.join(directory, 'index.html');
+  await rm(index);
+  try {
+    const response = await fetch(`${base}/workspace/fixture`);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: expect.any(String) });
+  } finally {
+    await writeFile(index, indexHtml);
+  }
 });

@@ -155,6 +155,7 @@ describe('read-only proxy', () => {
       ['sendrawtransaction', ['00'], 'core'],
       ['blockchain.transaction.broadcast', ['00'], 'electrum'],
       ['getblockhash', [-1], 'core'],
+      ['getblockhash', [0x80000000], 'core'],
       ['getrawtransaction', [hash, 99], 'core'],
       ['blockchain.scripthash.get_history', ['bad'], 'electrum'],
       ['__proto__', [], 'core'],
@@ -164,6 +165,7 @@ describe('read-only proxy', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
+        network: 'testnet4',
         target: 'core',
         method: 'getblockchaininfo',
         params: [],
@@ -175,21 +177,29 @@ describe('read-only proxy', () => {
     expect(f.electrumCalls).toHaveLength(0);
   });
   it('blocks cross-origin and rebound hosts, permits explicitly configured origins', async () => {
-    const f = await fixture({ env: { CORS_ALLOW_ORIGINS: 'http://127.0.0.1:3001' } });
+    const f = await fixture({
+      env: {
+        CORS_ALLOW_ORIGINS: 'http://127.0.0.1:3001,https://analysis.example.invalid',
+        SERVER_HOST: '2001:0db8::1',
+      },
+    });
     expect(
       (await f.rpc('getblockchaininfo', [], 'core', { origin: 'https://evil.invalid' })).status,
     ).toBe(403);
-    const reboundStatus = await new Promise<number | undefined>((resolve) => {
-      http.get(
-        `${f.base}/api/status?network=testnet4`,
-        { headers: { host: 'evil.invalid' } },
-        (response) => {
-          response.resume();
-          resolve(response.statusCode);
-        },
-      );
-    });
-    expect(reboundStatus).toBe(403);
+    for (const [host, status] of [
+      ['evil.invalid', 403],
+      ['[2001:db8::1]:3000', 200],
+    ] as const) {
+      const observed = await new Promise<number | undefined>((resolve, reject) => {
+        http
+          .get(`${f.base}/api/networks`, { headers: { host } }, (response) => {
+            response.resume();
+            resolve(response.statusCode);
+          })
+          .on('error', reject);
+      });
+      expect(observed, host).toBe(status);
+    }
     expect(
       (
         await fetch(`${f.base}/api/status?network=testnet4`, {
@@ -201,6 +211,53 @@ describe('read-only proxy', () => {
     expect(good.status).toBe(200);
     expect(good.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:3001');
     expect(good.headers.get('cache-control')).toBe('no-store');
+    const tlsOrigin = 'https://analysis.example.invalid';
+    const proxied = await f.rpc('getblockchaininfo', [], 'core', { origin: tlsOrigin });
+    expect(proxied.status).toBe(200);
+    expect(proxied.headers.get('access-control-allow-origin')).toBe(tlsOrigin);
+  });
+  it('rejects invalid JSON and unsupported request encodings before contacting either upstream', async () => {
+    const f = await fixture();
+    const requests: { headers: Record<string, string>; body: string; status: number }[] = [
+      { headers: { 'content-type': 'application/json' }, body: '{', status: 400 },
+      {
+        headers: { 'content-type': 'application/json;charset=iso-8859-1' },
+        body: '{}',
+        status: 415,
+      },
+      {
+        headers: { 'content-type': 'application/json', 'content-encoding': 'unknown' },
+        body: '{}',
+        status: 415,
+      },
+    ];
+    for (const request of requests) {
+      const response = await fetch(`${f.base}/api/rpc`, {
+        method: 'POST',
+        headers: request.headers,
+        body: request.body,
+      });
+      expect(response.status).toBe(request.status);
+      expect(await response.json()).toMatchObject({ error: expect.any(String) });
+    }
+    expect(f.coreCalls).toHaveLength(0);
+    expect(f.electrumCalls).toHaveLength(0);
+  });
+  it('reports the pair unavailable when Core sends a height outside the status contract', async () => {
+    const f = await fixture({
+      core: (rpc, response) => {
+        if (rpc.method !== 'getblockchaininfo') return false;
+        response.end(
+          JSON.stringify({ id: rpc.id, result: { chain: 'testnet4', blocks: 0x80000000 } }),
+        );
+        return true;
+      },
+    });
+    expect(await (await fetch(`${f.base}/api/status?network=testnet4`)).json()).toMatchObject({
+      network: 'testnet4',
+      connected: false,
+    });
+    expect(f.electrumCalls).toHaveLength(0);
   });
   it('rejects a Core chain mismatch without submitting the query', async () => {
     const f = await fixture({ chain: 'test' });
@@ -234,6 +291,23 @@ describe('read-only proxy', () => {
     const first = await f.rpc('blockchain.scripthash.get_history', [hash]);
     expect(await first.json()).toEqual({ error: 'Invalid Bitcoin genesis block' });
     expect((await f.rpc('blockchain.scripthash.get_history', [hash])).status).toBe(200);
+    expect(f.coreCalls.filter((rpc) => rpc.method === 'getblockhash')).toHaveLength(2);
+  });
+  it('rejects a well-formed wrong Core genesis and recovers when Core returns the right one', async () => {
+    let incorrect = true;
+    const f = await fixture({
+      core: (rpc, response) => {
+        if (rpc.method !== 'getblockhash' || !incorrect) return false;
+        response.end(JSON.stringify({ id: rpc.id, result: otherHash }));
+        return true;
+      },
+    });
+    expect((await f.rpc('blockchain.scripthash.get_history', [hash])).status).toBe(503);
+    expect(f.electrumCalls).toHaveLength(0);
+    incorrect = false;
+    expect(await (await f.rpc('blockchain.scripthash.get_history', [hash])).json()).toEqual({
+      result: [],
+    });
     expect(f.coreCalls.filter((rpc) => rpc.method === 'getblockhash')).toHaveLength(2);
   });
   it('rejects Electrum on another genesis chain', async () => {
@@ -1093,31 +1167,37 @@ describe('optional exact-outpoint spender lookup', () => {
     },
   );
   it.each([
-    null,
-    {},
-    [],
-    [{ txid: hash, vout: 1 }],
-    [
-      { txid: hash, vout: 0 },
-      { txid: hash, vout: 0 },
-    ],
-    [{ txid: hash, vout: 0, spendingtxid: 'bad' }],
-    [{ txid: hash, vout: 0, blockhash: otherHash }],
-    [{ txid: hash, vout: 0, spendingtx: '00' }],
-  ])('rejects malformed or partial coverage and cools down: %j', async (result) => {
-    const f = await fixture({
-      env: enabled,
-      core: (rpc, response) => {
-        if (rpc.method !== 'gettxspendingprevout') return false;
-        response.end(JSON.stringify({ id: rpc.id, result }));
-        return true;
-      },
-    });
-    expect((await f.rpc('gettxspendingprevout', [outputs, options], 'core')).status).toBe(503);
-    const before = f.coreCalls.length;
-    expect((await f.rpc('gettxspendingprevout', [outputs, options], 'core')).status).toBe(503);
-    expect(f.coreCalls).toHaveLength(before);
-  });
+    { result: null },
+    { result: {} },
+    { result: [] },
+    { result: [{ txid: hash, vout: 1 }] },
+    {
+      result: [
+        { txid: hash, vout: 0 },
+        { txid: hash, vout: 0 },
+      ],
+      requested: [...outputs, { txid: hash, vout: 1 }],
+    },
+    { result: [{ txid: hash, vout: 0, spendingtxid: 'bad' }] },
+    { result: [{ txid: hash, vout: 0, blockhash: otherHash }] },
+    { result: [{ txid: hash, vout: 0, spendingtx: '00' }] },
+  ])(
+    'rejects malformed or partial coverage and cools down: %j',
+    async ({ result, requested = outputs }) => {
+      const f = await fixture({
+        env: enabled,
+        core: (rpc, response) => {
+          if (rpc.method !== 'gettxspendingprevout') return false;
+          response.end(JSON.stringify({ id: rpc.id, result }));
+          return true;
+        },
+      });
+      expect((await f.rpc('gettxspendingprevout', [requested, options], 'core')).status).toBe(503);
+      const before = f.coreCalls.length;
+      expect((await f.rpc('gettxspendingprevout', [requested, options], 'core')).status).toBe(503);
+      expect(f.coreCalls).toHaveLength(before);
+    },
+  );
   it('cools down timeouts and preserves the network boundary', async () => {
     const f = await fixture({
       env: { ...enabled, UPSTREAM_REQUEST_TIMEOUT_MS: '30' },
@@ -1132,6 +1212,25 @@ describe('optional exact-outpoint spender lookup', () => {
       503,
     );
     expect(mismatch.coreCalls.map((call) => call.method)).toEqual(['getblockchaininfo']);
+  });
+  it('keeps the index available after an individually oversized reply', async () => {
+    let oversized = true;
+    const f = await fixture({
+      env: { ...enabled, MAX_RESPONSE_BYTES: '1024' },
+      core: (rpc, response) => {
+        if (rpc.method !== 'gettxspendingprevout') return false;
+        response.end(
+          JSON.stringify({ id: rpc.id, result: oversized ? 'x'.repeat(1500) : outputs }),
+        );
+        return true;
+      },
+    });
+    const first = await f.rpc('gettxspendingprevout', [outputs, options], 'core');
+    expect(first.status).toBe(413);
+    expect(await first.json()).toMatchObject({ code: 'core_spender_unavailable' });
+    oversized = false;
+    const next = await f.rpc('gettxspendingprevout', [outputs, options], 'core');
+    expect(await next.json()).toEqual({ result: outputs });
   });
   it('does not cool down a caller-cancelled lookup', async () => {
     const controller = new AbortController();

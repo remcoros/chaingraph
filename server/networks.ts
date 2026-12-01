@@ -4,6 +4,19 @@ import { ElectrumClient } from './electrum';
 import { SafeError } from './errors';
 import { validateSpenderResult } from './rpc-schema';
 
+const genesisByNetwork = {
+  mainnet: '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f',
+  testnet4: '00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043',
+} satisfies Record<Network, string>;
+
+function spenderUnavailable(status = 503) {
+  return new SafeError(
+    'Bitcoin RPC spender lookup is unavailable; retry later',
+    status,
+    'core_spender_unavailable',
+  );
+}
+
 /** Connection metadata only. Each pair owns its sockets, queues and genesis identity. */
 class NetworkPair {
   readonly core: CoreClient;
@@ -20,7 +33,10 @@ class NetworkPair {
     const result = await this.core.call('getblockhash', [0], signal);
     if (typeof result !== 'string' || !/^[0-9a-f]{64}$/i.test(result))
       throw new SafeError('Invalid Bitcoin genesis block');
-    this.cachedGenesis = result.toLowerCase();
+    const genesis = result.toLowerCase();
+    if (genesis !== genesisByNetwork[this.config.network])
+      throw new SafeError('Bitcoin RPC genesis does not match the configured network', 503);
+    this.cachedGenesis = genesis;
     return this.cachedGenesis;
   }
   async spendingPrevouts(params: unknown[], signal: AbortSignal) {
@@ -40,6 +56,12 @@ class NetworkPair {
     ];
     try {
       await this.core.chainInfo(signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      // The browser can still try history if this attempt could not check Core.
+      throw spenderUnavailable(error instanceof SafeError ? error.status : 502);
+    }
+    try {
       const result = await this.core.call(
         'gettxspendingprevout',
         [outputs, { mempool_only: false, return_spending_tx: false }],
@@ -49,12 +71,15 @@ class NetworkPair {
     } catch (error) {
       // A caller changing workspace must not disable this capability for others.
       if (signal.aborted) throw error;
+      // Queue admission and response limits apply to this request only.
+      if (
+        error instanceof SafeError &&
+        (error.status === 413 ||
+          (error.status === 503 && error.code !== 'core_spender_unavailable'))
+      )
+        throw spenderUnavailable(error.status);
       this.spenderRetryAt = Date.now() + 30_000;
-      throw new SafeError(
-        'Bitcoin RPC spender lookup is unavailable; retry later',
-        503,
-        'core_spender_unavailable',
-      );
+      throw spenderUnavailable();
     }
   }
   close() {

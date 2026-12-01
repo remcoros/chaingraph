@@ -4,7 +4,8 @@ import { createApp } from './app';
 try {
   const config = loadEnvironment();
   const { app, close } = createApp(config);
-  const server = app.listen(config.port, config.host, () => {
+  const server = app.listen(config.port, config.host);
+  server.once('listening', () => {
     console.log(
       `ChainGraph listening on port ${config.port} (${Object.keys(config.networks).join(', ')})`,
     );

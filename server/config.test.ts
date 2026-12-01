@@ -1,11 +1,12 @@
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig, loadEnvironment, loadNetworkConfig } from './config';
 
 const directories: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const directory of directories.splice(0))
     await rm(directory, { recursive: true, force: true });
 });
@@ -44,7 +45,9 @@ describe('isolated runtime network configuration', () => {
     };
     await writeFile(path.join(dir, '.env.mainnet'), text(main));
     await writeFile(path.join(dir, '.env.testnet4'), text(test));
-    const before = process.env.BITCOIN_RPC_PASSWORD;
+    const fileKeys = new Set([...Object.keys(main), ...Object.keys(test)]);
+    const ambientValue = 'synthetic-ambient-value';
+    for (const key of fileKeys) vi.stubEnv(key, ambientValue);
     const config = loadEnvironment({
       ...values('ignored-ambient'),
       CHAINGRAPH_NETWORK_CONFIG_DIR: dir,
@@ -55,9 +58,11 @@ describe('isolated runtime network configuration', () => {
     expect(config.port).toBe(4321);
     expect(config.networks.mainnet).toMatchObject({
       network: 'mainnet',
+      coreUrl: new URL(main.BITCOIN_RPC_URL).href,
       coreUser: 'mainnet-user',
       corePassword: main.BITCOIN_RPC_PASSWORD,
-      electrumHost: 'mainnet-electrum.invalid',
+      electrumHost: main.FULCRUM_HOST,
+      electrumPort: Number(main.FULCRUM_PORT),
       electrumTls: true,
       coreConcurrency: 16,
       electrumConcurrency: 16,
@@ -65,13 +70,16 @@ describe('isolated runtime network configuration', () => {
     });
     expect(config.networks.testnet4).toMatchObject({
       network: 'testnet4',
+      coreUrl: new URL(test.BITCOIN_RPC_URL).href,
       coreUser: 'testnet4-user',
       corePassword: test.BITCOIN_RPC_PASSWORD,
+      electrumHost: test.FULCRUM_HOST,
+      electrumPort: Number(test.FULCRUM_PORT),
       coreConcurrency: 2,
       electrumConcurrency: 3,
       useTxoSpenderIndex: true,
     });
-    expect(process.env.BITCOIN_RPC_PASSWORD).toBe(before);
+    for (const key of fileKeys) expect(process.env[key], key).toBe(ambientValue);
     expect(Object.isFrozen(config.networks.mainnet)).toBe(true);
     expect(Object.isFrozen(config.networks)).toBe(true);
   });
@@ -97,10 +105,9 @@ describe('isolated runtime network configuration', () => {
     expect(() => loadEnvironment({ CHAINGRAPH_NETWORK_CONFIG_DIR: dir })).toThrow(
       'Invalid testnet4 configuration file',
     );
-    await writeFile(
-      path.join(dir, '.env.testnet4'),
-      'FULCRUM_HOST=testnet4.invalid\nFULCRUM_PORT=51002',
-    );
+    const incomplete: Record<string, string> = values('testnet4');
+    delete incomplete.BITCOIN_RPC_PASSWORD;
+    await writeFile(path.join(dir, '.env.testnet4'), text(incomplete));
     expect(() =>
       loadEnvironment({ ...values('mainnet'), CHAINGRAPH_NETWORK_CONFIG_DIR: dir }),
     ).toThrow('Invalid testnet4 configuration file');
@@ -127,7 +134,13 @@ describe('isolated runtime network configuration', () => {
     expect(() => loadEnvironment({ CHAINGRAPH_NETWORK_CONFIG_DIR: dir })).toThrow(
       /^Invalid mainnet configuration file$/,
     );
-    await writeFile(path.join(dir, '.env.mainnet'), 'secret'.repeat(12000));
+    const baseConfig = `${text(values('mainnet'))}\n#`;
+    const maxConfig = baseConfig.padEnd(65_536, 'x');
+    await writeFile(path.join(dir, '.env.mainnet'), maxConfig);
+    expect(loadEnvironment({ CHAINGRAPH_NETWORK_CONFIG_DIR: dir }).networks.mainnet?.network).toBe(
+      'mainnet',
+    );
+    await writeFile(path.join(dir, '.env.mainnet'), `${maxConfig}x`);
     expect(() => loadEnvironment({ CHAINGRAPH_NETWORK_CONFIG_DIR: dir })).toThrow(
       /^Unable to load mainnet configuration file$/,
     );
@@ -156,6 +169,29 @@ describe('isolated runtime network configuration', () => {
     expect(() =>
       loadNetworkConfig('mainnet', { ...values('mainnet'), BITCOIN_RPC_COOKIE_FILE: '/cookie' }),
     ).toThrow('authentication mode');
+  });
+  it('requires bare hosts and accepts an IPv6 address without brackets', () => {
+    const mainnet = loadNetworkConfig('mainnet', {
+      ...values('mainnet'),
+      FULCRUM_HOST: '2001:db8::1',
+    });
+    expect(mainnet.electrumHost).toBe('2001:db8::1');
+    expect(loadConfig({ SERVER_HOST: '::1' }, { mainnet }).host).toBe('::1');
+    for (const host of ['localhost:51002', '[::1]']) {
+      expect(() =>
+        loadNetworkConfig('mainnet', { ...values('mainnet'), FULCRUM_HOST: host }),
+      ).toThrow('FULCRUM_HOST');
+      expect(() => loadConfig({ SERVER_HOST: host }, { mainnet })).toThrow('SERVER_HOST');
+    }
+  });
+  it('allows colons in the basic authentication password only', () => {
+    expect(
+      loadNetworkConfig('mainnet', { ...values('mainnet'), BITCOIN_RPC_PASSWORD: 'pass:word' })
+        .corePassword,
+    ).toBe('pass:word');
+    expect(() =>
+      loadNetworkConfig('mainnet', { ...values('mainnet'), BITCOIN_RPC_USER: 'user:name' }),
+    ).toThrow('BITCOIN_RPC_USER');
   });
   it('defaults spender lookup off and accepts only literal boolean configuration values', () => {
     for (const setting of [undefined, 'false'])

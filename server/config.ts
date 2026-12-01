@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { isIPv6 } from 'node:net';
 import path from 'node:path';
 import { parse } from 'dotenv';
 
@@ -53,6 +54,16 @@ function required(env: NodeJS.ProcessEnv, name: string) {
   if (!value?.length) throw new Error(`Missing configuration: ${name}`);
   return value;
 }
+function bareHost(host: string, name: string) {
+  if (
+    !host ||
+    host.length > 253 ||
+    /[\s/@?#[\]\\]/.test(host) ||
+    (host.includes(':') && !isIPv6(host))
+  )
+    throw new Error(`Invalid configuration: ${name}`);
+  return host;
+}
 /** Parses one isolated file's values. Never consults or mutates process.env. */
 export function loadNetworkConfig(network: Network, env: NodeJS.ProcessEnv): NetworkConfig {
   if (
@@ -80,13 +91,12 @@ export function loadNetworkConfig(network: Network, env: NodeJS.ProcessEnv): Net
   const passwordAuth = coreUser !== undefined || corePassword !== undefined;
   if (coreCookieFile ? passwordAuth : !coreUser || !corePassword)
     throw new Error('Configure exactly one Bitcoin RPC authentication mode');
+  if (coreUser?.includes(':')) throw new Error('Invalid configuration: BITCOIN_RPC_USER');
   if (!['true', 'false'].includes(env.FULCRUM_TLS ?? 'false'))
     throw new Error('Invalid configuration: FULCRUM_TLS');
   if (!['true', 'false'].includes(env.CHAINGRAPH_USE_TXOSPENDERINDEX ?? 'false'))
     throw new Error('Invalid configuration: CHAINGRAPH_USE_TXOSPENDERINDEX');
-  const electrumHost = required(env, 'FULCRUM_HOST');
-  if (electrumHost.length > 253 || /[\s/@?#]/.test(electrumHost))
-    throw new Error('Invalid configuration: FULCRUM_HOST');
+  const electrumHost = bareHost(required(env, 'FULCRUM_HOST'), 'FULCRUM_HOST');
   required(env, 'FULCRUM_PORT');
   return Object.freeze({
     network,
@@ -134,9 +144,7 @@ export function loadConfig(
       throw new Error('Invalid configuration: CORS_ALLOW_ORIGINS');
     }
   }
-  const host = env.SERVER_HOST ?? '127.0.0.1';
-  if (!host || host.length > 253 || /[\s/@?#]/.test(host))
-    throw new Error('Invalid configuration: SERVER_HOST');
+  const host = bareHost(env.SERVER_HOST ?? '127.0.0.1', 'SERVER_HOST');
   return Object.freeze({
     networks: Object.freeze(
       Object.fromEntries(
@@ -155,6 +163,25 @@ export function loadConfig(
     rateLimitWindowMs: integer(env, 'RATE_LIMIT_WINDOW_MS', 60000),
   });
 }
+function readConfigFile(file: string) {
+  const maxBytes = 65_536;
+  const descriptor = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const info = fstatSync(descriptor);
+    if (!info.isFile() || info.size > maxBytes) throw new Error();
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(descriptor, buffer, length, buffer.length - length, null);
+      if (!read) break;
+      length += read;
+    }
+    if (length > maxBytes) throw new Error();
+    return buffer.toString('utf8', 0, length);
+  } finally {
+    closeSync(descriptor);
+  }
+}
 /** Runtime-only credential loading. No env-file content enters process.env or diagnostics. */
 export function loadEnvironment(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const directory = path.resolve(env.CHAINGRAPH_NETWORK_CONFIG_DIR ?? process.cwd());
@@ -163,10 +190,7 @@ export function loadEnvironment(env: NodeJS.ProcessEnv = process.env): ServerCon
     const file = path.join(directory, `.env.${network}`);
     let content: string;
     try {
-      const info = statSync(file);
-      if (!info.isFile() || info.size > 65_536) throw new Error();
-      content = readFileSync(file, 'utf8');
-      if (Buffer.byteLength(content) > 65_536) throw new Error();
+      content = readConfigFile(file);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw new Error(`Unable to load ${network} configuration file`);
