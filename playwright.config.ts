@@ -1,22 +1,10 @@
 import { defineConfig } from '@playwright/test';
-import { existsSync, readdirSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 
 const port = Number(process.env.CHAINGRAPH_E2E_PORT ?? 4173);
 if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw new Error('CHAINGRAPH_E2E_PORT must be an integer between 1024 and 65535.');
 const origin = `http://127.0.0.1:${port}`;
 const preview = process.env.CHAINGRAPH_E2E_PREVIEW === '1';
-const cache = path.join(os.homedir(), '.cache/ms-playwright');
-const cachedChromium = existsSync(cache)
-  ? readdirSync(cache)
-      .filter((name) => /^chromium-\d+$/.test(name))
-      .sort()
-      .reverse()
-      .map((name) => path.join(cache, name, 'chrome-linux64/chrome'))
-      .find((file) => existsSync(file))
-  : undefined;
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -32,7 +20,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     launchOptions: {
-      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ?? cachedChromium,
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
       args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     },
   },

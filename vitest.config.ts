@@ -5,7 +5,8 @@ export default defineConfig({
     react({
       // Wallet navigation must also work after the app's React memoization.
       // Raw JSX missed a cached Back label on the mutable navigation owner.
-      include: /\/src\/App\/Workspace\/Workbenches\/Wallet\/Review\/WalletReviewPanel\.tsx$/,
+      include:
+        /\/src\/App\/Workspace\/Workbenches\/Wallet\/(?:Review\/WalletReviewPanel\.tsx|useWalletNavigation\.ts)$/,
       compiler: { reportDiagnostics: true },
     }),
   ],
