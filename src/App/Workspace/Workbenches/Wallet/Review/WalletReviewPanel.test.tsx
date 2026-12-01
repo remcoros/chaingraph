@@ -5,6 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createWorkspace } from '../../../../../Core/Workspace/createWorkspace';
 import { deriveAddresses } from '../../../../../Core/Workspace/Wallets/walletDerivation';
 import {
+  applyReviewDecisions,
+  buildWalletReview,
+} from '../../../../../Core/Workspace/Wallets/walletReview';
+import type { Workspace } from '../../../../../Core/Workspace/workspace';
+import {
   assignCounterparty,
   saveCounterparty,
 } from '../../../../../Core/Workspace/Counterparties/counterparties';
@@ -37,6 +42,9 @@ beforeEach(() => {
 function Fixture({
   saved = false,
   findings = false,
+  completedGoal = false,
+  outputFinding = false,
+  onWorkspaceChange,
   receipt = false,
   addressActivity = false,
   addressReview = false,
@@ -47,6 +55,9 @@ function Fixture({
 }: {
   saved?: boolean;
   findings?: boolean;
+  completedGoal?: boolean;
+  outputFinding?: boolean;
+  onWorkspaceChange?: (workspace: Workspace) => void;
   receipt?: boolean;
   addressActivity?: boolean;
   addressReview?: boolean;
@@ -90,7 +101,7 @@ function Fixture({
           description: 'Receipt evidence',
           nodeIds: [`tx:${TX_FUNDING}`, `tx:${TX_SPENDING}`],
           txids: [TX_FUNDING, TX_SPENDING],
-          subjects: [`tx:${TX_FUNDING}`],
+          subjects: [outputFinding ? `out:${TX_FUNDING}:0` : `tx:${TX_FUNDING}`],
           kind: 'observation',
           reviewRule: 'fee-threshold',
           createdAt: '2026-10-01T10:00:00.000Z',
@@ -124,6 +135,13 @@ function Fixture({
           review: { status: 'open', typeIds: ['address-description'], addressBranch: 'all' },
         },
       };
+    if (completedGoal) {
+      const goal = buildWalletReview(value, wallet).items.find(
+        (item) => item.goal === 'activity-context' && item.nodeId === `tx:${TX_FUNDING}`,
+      );
+      if (!goal) throw new Error('Public fixture is missing the transaction annotation goal');
+      return applyReviewDecisions(value, wallet, [goal], 'not-needed');
+    }
     const result = counterparties
       ? saveCounterparty(
           value,
@@ -154,7 +172,12 @@ function Fixture({
     active: true,
     busy: false,
     canLoadChainData: false,
-    onChange: setWorkspace,
+    onChange: (update) =>
+      setWorkspace((current) => {
+        const next = update(current);
+        onWorkspaceChange?.(next);
+        return next;
+      }),
     updateEvidence: (_id, update) => setWorkspace(update),
     onSelectWallet: vi.fn(),
     onAddWallet: vi.fn(),
@@ -641,6 +664,46 @@ it('follows a historical wallet input and returns without changing the filtered 
     disclosures.findIndex((item) => item.getAttribute('aria-label') === 'Wallet accounting'),
   );
 });
+
+it('requires one review task to match both scope and reason', () => {
+  render(<Fixture findings outputFinding unspentReceipt />);
+  const tabs = within(screen.getByRole('navigation', { name: 'Wallet sections' }));
+  fireEvent.click(tabs.getByRole('button', { name: /^Review/ }));
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: TX_FUNDING } });
+  fireEvent.click(screen.getByRole('button', { name: /^Review\s*All$/ }));
+  const reasons = within(screen.getByRole('dialog', { name: 'Review reasons' }));
+  fireEvent.click(reasons.getByRole('checkbox', { name: 'Select all reasons' }));
+  fireEvent.click(reasons.getByRole('checkbox', { name: 'Value flow and fees' }));
+  const scope = screen.getByRole('combobox', { name: 'Scope' });
+  fireEvent.change(scope, { target: { value: 'utxos' } });
+  expect(screen.getByRole('checkbox', { name: /^Select review item/ })).toBeTruthy();
+  fireEvent.change(scope, { target: { value: 'transactions' } });
+  expect(screen.queryByRole('checkbox', { name: /^Select review item/ })).toBeNull();
+});
+
+it.each(['open', 'all'])(
+  'defers pending tasks and preserves a completed decision in %s review',
+  (status) => {
+    const onWorkspaceChange = vi.fn<(workspace: Workspace) => void>();
+    render(<Fixture findings completedGoal onWorkspaceChange={onWorkspaceChange} />);
+    const tabs = within(screen.getByRole('navigation', { name: 'Wallet sections' }));
+    fireEvent.click(tabs.getByRole('button', { name: /^Review/ }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'State' }), {
+      target: { value: status },
+    });
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: TX_FUNDING } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select review item/ }));
+    const decisions = within(screen.getByLabelText('Batch review decisions'));
+    fireEvent.click(decisions.getByRole('button', { name: 'Review later' }));
+    const updated = onWorkspaceChange.mock.lastCall?.[0];
+    expect(Object.values(updated?.wallets.reviews ?? {})).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'annotation-goal', status: 'not-needed' }),
+        expect.objectContaining({ kind: 'finding', status: 'later' }),
+      ]),
+    );
+  },
+);
 
 it('retains the selected finding after a decision so it can be reopened', () => {
   render(<Fixture findings />);

@@ -110,3 +110,18 @@ it('closes the icon palette on scope, active and disabled changes without reopen
   rerender(<BatchMetadataBar {...props} ids={[nextId]} scopeLabel="records" />);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+it.each(['Label', 'Tags'])('closes the %s editor when batch editing becomes disabled', (button) => {
+  const props = fixture();
+  const { rerender } = render(
+    <BatchMetadataBar {...props} ids={[props.id]} scopeLabel="records" />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: button }));
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  rerender(<BatchMetadataBar {...props} ids={[props.id]} scopeLabel="records" disabled />);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  rerender(<BatchMetadataBar {...props} ids={[props.id]} scopeLabel="records" />);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(props.onChange).not.toHaveBeenCalled();
+  expect(props.onNotice).not.toHaveBeenCalled();
+});

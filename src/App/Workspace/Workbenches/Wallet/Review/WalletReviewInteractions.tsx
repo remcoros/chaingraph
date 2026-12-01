@@ -40,8 +40,9 @@ export function WalletDecisionButtons({
       isCompletedReview({ status: item.status }),
   );
   const later = actionable.every((item) => !item.changed && item.status === 'later');
-  const findings = actionable.filter((item) => item.kind === 'finding');
-  const goals = actionable.filter((item) => item.kind === 'annotation-goal');
+  const pending = actionable.filter((item) => item.changed || !isCompletedReview(item));
+  const findings = pending.filter((item) => item.kind === 'finding');
+  const goals = pending.filter((item) => item.kind === 'annotation-goal');
   const choices = completed ? (
     <button disabled={busy} onClick={() => onDecide(actionable, 'reopen')}>
       {!compact && <Undo2 size={14} />} Reopen
@@ -80,7 +81,7 @@ export function WalletDecisionButtons({
       <button
         className="wallet-review-defer"
         disabled={busy}
-        onClick={() => onDecide(actionable, 'later')}
+        onClick={() => onDecide(pending, 'later')}
       >
         {!compact && <Clock3 size={14} />}
         {compact ? 'Later' : 'Review later'}
