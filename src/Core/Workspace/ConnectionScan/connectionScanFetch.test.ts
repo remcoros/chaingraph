@@ -7,6 +7,7 @@ import {
   type ConnectionScanFetchOptions,
 } from './connectionScanFetch';
 import { TransactionFetchScope } from '../../ChainData/transactionScheduler';
+import { SCAN_LIMITS } from './scanPath';
 
 const id = (n: number) => n.toString(16).padStart(64, '0');
 const tx = (n: number, parent?: number): Transaction => ({
@@ -179,16 +180,40 @@ describe('connection scan fetch adapter', () => {
     });
     expect(s.transport.fetchTransaction).not.toHaveBeenCalled();
   });
-  it('uses attached output scripts without downloading their creating transaction', async () => {
-    const unrelated = tx(2, 1);
-    // A different known input supplies the script evidence for the requested output.
-    unrelated.vin[0].vout = 1;
-    unrelated.vin[0].prevout = { value: 1, scriptPubKey: { hex: '51' } };
-    const s = setup([unrelated]);
-    // Known loaded spend is sufficient and does not require its absent creator.
-    await s.resolveNeighbors(`out:${id(1)}:1`, 'downstream', budget());
-    expect(s.transport.fetchTransaction).not.toHaveBeenCalled();
+  it('reads loaded connections without dispatching upstream when live policy is omitted', async () => {
+    const s = setup([tx(1), tx(2, 1)], true, undefined, { allowNetwork: undefined });
+    expect(await s.resolveNeighbors(`out:${id(1)}:0`, 'downstream', budget())).toEqual({
+      nodeIds: [`tx:${id(2)}`],
+    });
+    expect(await s.resolveNeighbors(`out:${id(2)}:0`, 'downstream', budget())).toEqual({
+      nodeIds: [],
+      stopReason: 'offline',
+    });
+    expect(await s.resolveNeighbors(`out:${id(3)}:0`, 'upstream', budget())).toEqual({
+      nodeIds: [],
+      stopReason: 'offline',
+    });
+    for (const fetch of Object.values(s.transport)) expect(fetch).not.toHaveBeenCalled();
   });
+  it.each(['51', '6a026162'])(
+    'checks attached script %s before accepting a loaded spend without its creator',
+    async (hex) => {
+      const spender = tx(2, 1);
+      spender.vin[0].vout = 1;
+      spender.vin[0].prevout = { value: 1, scriptPubKey: { hex } };
+      const s = setup([spender]);
+      expect(await s.resolveNeighbors(`out:${id(1)}:1`, 'downstream', budget())).toEqual(
+        hex === '51'
+          ? { nodeIds: [`tx:${id(2)}`] }
+          : {
+              nodeIds: [],
+              stopReason: 'failure',
+              observation: { finding: 'conflicting-evidence' },
+            },
+      );
+      expect(s.transport.fetchTransaction).not.toHaveBeenCalled();
+    },
+  );
   it('reports missing spender evidence as unknown and supports offline scans', async () => {
     const s = setup([tx(1)], false);
     expect(await s.resolveNeighbors(`out:${id(1)}:0`, 'downstream', budget())).toEqual({
@@ -284,6 +309,7 @@ import type {
 
 class FakeScanWorker {
   onmessage: ((event: MessageEvent<ScanWorkerOutput>) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
   onerror: (() => void) | null = null;
   messages: ScanWorkerInput[] = [];
   terminated = false;
@@ -427,11 +453,14 @@ describe('connection scan worker ownership', () => {
     s.worker.reply({ type: 'complete', run: completed() });
     await s.pending;
   });
-  it('retains only result path transaction evidence', async () => {
+  it('retains only the spender evidence for an outpoint-to-spender result', async () => {
     const s = runnerSetup();
-    s.worker.reply({ type: 'complete', run: completed() });
+    const run = completed();
+    const [path] = run.results;
+    run.results = [{ ...path, path: path.path.slice(1), directions: ['downstream'] }];
+    s.worker.reply({ type: 'complete', run });
     const result = await s.pending;
-    expect(Object.keys(result.evidence)).toEqual([id(1), id(2)]);
+    expect(Object.keys(result.evidence)).toEqual([id(2)]);
     expect(s.worker.terminated).toBe(true);
   });
   it('streams new results immediately with only their path evidence while throttling unchanged progress', async () => {
@@ -475,6 +504,46 @@ describe('connection scan worker ownership', () => {
     expect(s.worker.terminated).toBe(false);
     s.worker.reply({ type: 'complete', run: completed('cancelled') });
     expect((await s.pending).run.status).toBe('cancelled');
+  });
+  it('does not start a worker when the request was already cancelled', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const workerFactory = vi.fn(() => new FakeScanWorker() as unknown as Worker);
+    const s = runnerSetup(request(), { signal: controller.signal, workerFactory });
+    await expect(s.pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(workerFactory).not.toHaveBeenCalled();
+  });
+  it.each(['neighbors', 'cancel'])(
+    'terminates when sending %s to the worker fails',
+    async (kind) => {
+      const s = runnerSetup();
+      const failed = expect(s.pending).rejects.toBeInstanceOf(Error);
+      vi.spyOn(s.worker, 'postMessage').mockImplementationOnce(() => {
+        throw new DOMException('Synthetic dispatch failure', 'DataCloneError');
+      });
+      if (kind === 'cancel') s.controller.abort();
+      else
+        s.worker.reply({
+          type: 'resolve',
+          id: 1,
+          nodeId: `tx:${id(1)}`,
+          direction: 'upstream',
+          examinedTxids: [],
+        });
+      await failed;
+      expect(s.worker.terminated).toBe(true);
+      s.worker.reply({ type: 'progress', run: completed() });
+      expect(s.progress).not.toHaveBeenCalled();
+    },
+  );
+  it('terminates an unreadable worker reply without publishing a result', async () => {
+    const s = runnerSetup();
+    const failed = expect(s.pending).rejects.toBeInstanceOf(Error);
+    s.worker.onmessageerror!();
+    await failed;
+    expect(s.worker.terminated).toBe(true);
+    s.worker.reply({ type: 'progress', run: completed() });
+    expect(s.progress).not.toHaveBeenCalled();
   });
   it('terminates on session close and ignores late progress/results', async () => {
     const s = runnerSetup();
@@ -552,14 +621,25 @@ describe('scan stopping-point evidence', () => {
       observation: { finding: 'many-outputs', branchCount: 81 },
     });
   });
-  it('uses the global branch limit when no fetch limit is supplied', async () => {
-    const many = tx(1);
-    many.vout = Array.from({ length: 201 }, (_, n) => ({ ...tx(1).vout[0], n }));
-    const s = setup([many], false, undefined, { fanOut: undefined });
-    const result = await s.resolveNeighbors(`tx:${id(1)}`, 'downstream', budget());
-    expect(result.nodeIds).toHaveLength(201);
-    expect(result.stopReason).toBeUndefined();
-  });
+  it.each([201, SCAN_LIMITS.fanOut])(
+    'uses the global branch limit with %i outputs and no override',
+    async (count) => {
+      const many = tx(1);
+      many.vout = Array.from({ length: count }, (_, n) => ({ ...tx(1).vout[0], n }));
+      const s = setup([many], false);
+      const result = await s.resolveNeighbors(`tx:${id(1)}`, 'downstream', budget());
+      if (count === SCAN_LIMITS.fanOut) {
+        expect(result).toEqual({
+          nodeIds: [],
+          stopReason: 'fan-out',
+          observation: { finding: 'many-outputs', branchCount: count },
+        });
+      } else {
+        expect(result.nodeIds).toHaveLength(count);
+        expect(result.stopReason).toBeUndefined();
+      }
+    },
+  );
   it('recognizes only raw OP_RETURN scripts as unspendable', async () => {
     const root = tx(1);
     root.vout[0].scriptPubKey = { hex: '6a026162', type: 'nulldata' };
@@ -659,6 +739,65 @@ describe('scan stopping-point evidence', () => {
     expect(s.transport.fetchUtxo).not.toHaveBeenCalled();
     expect(s.evidence[id(2)]).toBeDefined();
     expect(s.evidence[id(1)]).toBeUndefined();
+  });
+  it('falls back for a point with an inactive indexed spender and preserves active history evidence', async () => {
+    const s = setup([tx(1)]);
+    s.transport.fetchIndexedSpenders.mockResolvedValue({
+      exact: 'unavailable',
+      transactions: [{ ...tx(2, 1), status: { kind: 'inactive', confirmations: -1 } }],
+      unresolved: [{ txid: id(1), vout: 0 }],
+      inspected: 1,
+      unavailableTxids: [id(2)],
+    });
+    s.transport.fetchHistory.mockResolvedValue([{ tx_hash: id(3), height: 1 }]);
+    s.transport.fetchTransaction.mockResolvedValue(tx(3, 1));
+    expect(await s.resolveNeighbors(`out:${id(1)}:0`, 'downstream', budget())).toEqual({
+      nodeIds: [`tx:${id(3)}`],
+    });
+    expect(s.evidence[id(2)]).toBeUndefined();
+    expect(s.evidence[id(3)]).toBeDefined();
+  });
+  it.each(['loaded', 'indexed', 'history'])(
+    'rejects a conflicting %s spending attachment',
+    async (source) => {
+      const creator = tx(1);
+      const spender = tx(2, 1);
+      spender.vin[0].prevout = { value: 2, scriptPubKey: { hex: '51' } };
+      const s = setup(source === 'loaded' ? [creator, spender] : [creator]);
+      if (source === 'indexed') {
+        s.transport.fetchIndexedSpenders.mockResolvedValue({
+          exact: 'complete',
+          transactions: [spender],
+          unresolved: [],
+          inspected: 1,
+          unavailableTxids: [],
+        });
+      } else if (source === 'history') {
+        s.transport.fetchHistory.mockResolvedValue([{ tx_hash: id(2), height: 1 }]);
+        s.transport.fetchTransaction.mockResolvedValue(spender);
+      }
+      expect(await s.resolveNeighbors(`out:${id(1)}:0`, 'downstream', budget())).toMatchObject({
+        nodeIds: [],
+        observation: { finding: 'conflicting-evidence' },
+      });
+    },
+  );
+  it('withholds an indexed edge when its attached prevout is provably unspendable', async () => {
+    const spender = tx(2, 1);
+    spender.vin[0].prevout = { value: 1, scriptPubKey: { hex: '6a' } };
+    const s = setup();
+    s.transport.fetchIndexedSpenders.mockResolvedValue({
+      exact: 'complete',
+      transactions: [spender],
+      unresolved: [],
+      inspected: 1,
+      unavailableTxids: [],
+    });
+    expect(await s.resolveNeighbors(`out:${id(1)}:0`, 'downstream', budget())).toMatchObject({
+      nodeIds: [],
+      observation: { finding: 'conflicting-evidence' },
+    });
+    expect(s.evidence[id(2)]).toBeUndefined();
   });
   it('omits a disputed creator from retained path evidence when its output is absent', async () => {
     const s = setup([tx(1)], false);

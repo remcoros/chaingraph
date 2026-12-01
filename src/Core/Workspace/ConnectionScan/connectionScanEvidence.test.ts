@@ -231,6 +231,7 @@ describe('transaction HTTP evidence reaches scan classifications', () => {
       transactions: {},
       scope: new TransactionFetchScope('testnet4'),
       signal: new AbortController().signal,
+      allowNetwork: true,
     });
     const result = await adapter.resolveNeighbors(`tx:${txid}`, 'upstream', budget);
     return { result, evidence: adapter.evidence };

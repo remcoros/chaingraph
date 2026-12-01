@@ -82,6 +82,7 @@ async function scan(source: string, maxHops = 7, direction: 'upstream' | 'both' 
       transactions: workspace.chainData.transactions,
       scope: new TransactionFetchScope('mainnet'),
       signal,
+      allowNetwork: true,
       fanOut: 11,
       loadedSpenders: (node) =>
         selected.vin.some((v) => node === `out:${v.txid}:${v.vout}`) ? [selected.txid] : [],
@@ -179,6 +180,7 @@ describe('default neighbour scan from a transaction-only graph', () => {
         transactions: workspace.chainData.transactions,
         scope: new TransactionFetchScope('mainnet'),
         signal: new AbortController().signal,
+        allowNetwork: true,
         fanOut: DEFAULT_SCAN_SETTINGS.fanOut,
         loadedSpenders: (node) =>
           selected.vin.some((v) => node === `out:${v.txid}:${v.vout}`) ? [selected.txid] : [],

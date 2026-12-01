@@ -1,5 +1,6 @@
 import { ScanBudgetExceeded, type ScanBudget } from './connectionScan';
-import type { ScanResult, ScanObservation, ScanStopReason, ScanRun } from './connectionScans';
+import type { ScanResult, ScanObservation, ScanRun } from './connectionScans';
+import { scanFindingOutcome } from './connectionScanClassification';
 import { scanResultGroupKey } from './results';
 import { scanResultEvidenceIds } from './records';
 
@@ -22,6 +23,7 @@ export async function retryConnectionScanResult(
   const timer = setTimeout(() => timeout.abort(), options.run.settings.maxMilliseconds);
   const signal = AbortSignal.any([options.signal, timeout.signal, options.scope.signal]);
   const examined = new Set<string>();
+  let onAbort: (() => void) | undefined;
   const checkpoint = () => {
     if (Date.now() >= deadline || timeout.signal.aborted) throw new ScanBudgetExceeded('time');
     signal.throwIfAborted();
@@ -55,7 +57,17 @@ export async function retryConnectionScanResult(
     });
     const direction = options.result.scanDirection ?? options.result.directions[0];
     if (!direction) throw new Error('Scan again to reload this older result.');
-    const neighbors = await adapter.resolveNeighbors(options.result.endpoint, direction, budget);
+    checkpoint();
+    // Let the recheck finish even if a transport ignores its signal.
+    const interrupted = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    const resolve = Promise.resolve().then(() => {
+      checkpoint();
+      return adapter.resolveNeighbors(options.result.endpoint, direction, budget);
+    });
+    const neighbors = await Promise.race([resolve, interrupted]);
     checkpoint();
     if (
       neighbors.stopReason &&
@@ -82,6 +94,7 @@ export async function retryConnectionScanResult(
     throw error;
   } finally {
     clearTimeout(timer);
+    if (onAbort) signal.removeEventListener('abort', onAbort);
   }
 }
 
@@ -107,23 +120,13 @@ export function applyScanRecheck(
         reason: _reason,
         ...path
       } = item;
-      const kind = ['unspent', 'coinbase', 'unspendable'].includes(observation.finding)
-        ? ('endpoint' as const)
-        : ('boundary' as const);
-      const nextReason: ScanStopReason | undefined =
-        kind === 'endpoint'
-          ? undefined
-          : ['many-inputs', 'many-outputs'].includes(observation.finding)
-            ? 'fan-out'
-            : ['transaction-unavailable', 'spend-unknown'].includes(observation.finding)
-              ? 'unknown'
-              : 'failure';
+      const { kind, reason } = scanFindingOutcome(observation.finding);
       return [
         {
           ...path,
           ...observation,
           kind,
-          reason: nextReason,
+          reason,
           ...(observation.finding === 'lookup-failed'
             ? { issueCode: observation.issueCode ?? ('lookup-failed' as const) }
             : {}),

@@ -1,5 +1,22 @@
 import type { ScanFinding, ScanResult, ScanStopReason } from './connectionScans';
 
+const findingOutcomes: Record<
+  ScanFinding,
+  { kind: 'endpoint' | 'boundary'; reason?: ScanStopReason }
+> = {
+  unspent: { kind: 'endpoint' },
+  coinbase: { kind: 'endpoint' },
+  unspendable: { kind: 'endpoint' },
+  'many-inputs': { kind: 'boundary', reason: 'fan-out' },
+  'many-outputs': { kind: 'boundary', reason: 'fan-out' },
+  'transaction-unavailable': { kind: 'boundary', reason: 'unknown' },
+  'spend-unknown': { kind: 'boundary', reason: 'unknown' },
+  'lookup-failed': { kind: 'boundary', reason: 'failure' },
+  'conflicting-evidence': { kind: 'boundary', reason: 'failure' },
+};
+
+export const scanFindingOutcome = (finding: ScanFinding) => findingOutcomes[finding];
+
 export type ScanResultFinding =
   | ScanFinding
   | 'upstream-connection'

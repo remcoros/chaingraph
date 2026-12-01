@@ -105,6 +105,7 @@ async function scanScenario(
       transactions: workspace.chainData.transactions,
       scope,
       signal,
+      allowNetwork: true,
       fanOut: settings.fanOut,
     },
     transport,

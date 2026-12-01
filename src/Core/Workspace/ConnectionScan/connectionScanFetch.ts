@@ -1,4 +1,11 @@
-import { type Network, isProvablyUnspendable, outputScriptHash } from '../../Bitcoin';
+import {
+  type Network,
+  type TxOutput,
+  type TxOutputDetails,
+  isProvablyUnspendable,
+  outputScriptHash,
+  previousOutputsConflict,
+} from '../../Bitcoin';
 import type { Transaction } from '../../ChainData';
 import { type ScanBudget, type ScanNeighbors, ScanBudgetExceeded } from './connectionScan';
 import type { ScanDirection, ScanObservation } from './connectionScans';
@@ -26,6 +33,7 @@ export interface ConnectionScanFetchOptions {
   transactions: Record<string, Transaction>;
   scope: TransactionFetchScope;
   signal: AbortSignal;
+  /** Live reads require explicit permission. An omitted policy uses loaded evidence only. */
   allowNetwork?: boolean;
   fanOut?: number;
   /** Explicit retry: refresh each needed transaction once within this run's budget. */
@@ -53,6 +61,8 @@ const conflict = (): ScanNeighbors => ({
   stopReason: 'failure',
   observation: { finding: 'conflicting-evidence' },
 });
+const spendingInput = (tx: Transaction, point: SpendingOutpoint) =>
+  tx.vin.find((input) => input.txid === point.txid && input.vout === point.vout);
 
 /** One run owns this transient evidence. Nothing enters workspace observations here. */
 export function createConnectionScanFetch(
@@ -63,6 +73,7 @@ export function createConnectionScanFetch(
     throw new Error('Scan belongs to a different Bitcoin network.');
   if (options.network !== 'mainnet' && options.network !== 'testnet4')
     throw new Error('Choose mainnet or testnet4 for this scan.');
+  const allowNetwork = options.allowNetwork === true;
   const signal = AbortSignal.any([options.signal, options.scope.signal]);
   const evidence = { ...options.transactions };
   const spenders = new Map<string, Set<string>>();
@@ -211,7 +222,7 @@ export function createConnectionScanFetch(
     const pending = transactionLoads.get(txid);
     if (pending) return pending;
     if (evidence[txid] && (!options.refresh || refreshed.has(txid))) return evidence[txid];
-    if (options.allowNetwork === false) return undefined;
+    if (!allowNetwork) return undefined;
     const loading = (async () => {
       const value = await transport.fetchTransaction(options.network, txid, signal, height, hints);
       checkpoint(budget);
@@ -230,9 +241,13 @@ export function createConnectionScanFetch(
     }
   };
   const unavailable = (): ScanNeighbors =>
-    options.allowNetwork === false
+    !allowNetwork
       ? { nodeIds: [], stopReason: 'offline' }
       : { nodeIds: [], stopReason: 'unknown', observation: { finding: 'transaction-unavailable' } };
+  const incompatiblePrevout = (attached: TxOutputDetails | undefined, output?: TxOutput) =>
+    !!attached &&
+    (isProvablyUnspendable(attached) ||
+      (!!output && previousOutputsConflict(output, { n: output.n, ...attached }, options.network)));
   const resolveNeighbors = async (
     nodeId: string,
     direction: ScanDirection,
@@ -288,27 +303,29 @@ export function createConnectionScanFetch(
       ].sort();
       if (known.length) {
         const nodeIds: string[] = [];
+        const prevouts: TxOutputDetails[] = [];
         for (const id of known) {
           const spender = await load(id, budget);
           if (!spender) return unavailable();
-          if (
-            !spender.vin.some((input) => input.txid === point.txid && input.vout === point.vout)
-          ) {
+          const input = spendingInput(spender, point);
+          if (!input) {
             delete evidence[id];
             return conflict();
           }
-          const attached = spender.vin.find(
-            (input) => input.txid === point.txid && input.vout === point.vout,
-          )?.prevout;
-          if (attached && isProvablyUnspendable(attached)) return conflict();
+          if (spender.status?.kind === 'inactive') continue;
+          if (input.prevout) prevouts.push(input.prevout);
           nodeIds.push(`tx:${id}`);
         }
-        if (evidence[point.txid]) {
-          const creator = await load(point.txid, budget);
-          const output = creator?.vout.find((item) => item.n === point.vout);
-          if (!output || isProvablyUnspendable(output)) return conflict();
+        if (nodeIds.length) {
+          let output: TxOutput | undefined;
+          if (evidence[point.txid]) {
+            const creator = await load(point.txid, budget);
+            output = creator?.vout.find((item) => item.n === point.vout);
+            if (!output || isProvablyUnspendable(output)) return conflict();
+          }
+          if (prevouts.some((attached) => incompatiblePrevout(attached, output))) return conflict();
+          return nodeIds.length > 1 ? conflict() : { nodeIds };
         }
-        return nodeIds.length > 1 ? conflict() : { nodeIds };
       }
       // Reuse a loaded creator, but do not fetch a missing parent before exact spender lookup.
       let creator = options.refresh ? undefined : evidence[point.txid];
@@ -320,7 +337,7 @@ export function createConnectionScanFetch(
       }
       if (output && isProvablyUnspendable(output))
         return { nodeIds: [], observation: { finding: 'unspendable' } };
-      if (options.allowNetwork === false) return { nodeIds: [], stopReason: 'offline' };
+      if (!allowNetwork) return { nodeIds: [], stopReason: 'offline' };
       failureContext = 'spend';
       const currentUtxo = async (expected: NonNullable<typeof output>) => {
         if (!transport.fetchUtxo) return undefined;
@@ -341,9 +358,12 @@ export function createConnectionScanFetch(
       }
       const indexed = await indexedSpenders(point, budget);
       checkpoint(budget);
-      const validIndexed = indexed?.transactions ?? [];
+      const validIndexed = indexed?.unresolved.length
+        ? []
+        : (indexed?.transactions.filter((tx) => tx.status?.kind !== 'inactive') ?? []);
       if (validIndexed.length > 1) return conflict();
       for (const tx of validIndexed) {
+        if (incompatiblePrevout(spendingInput(tx, point)?.prevout, output)) return conflict();
         budget.examine(tx.txid);
         await index(tx, budget);
         checkpoint(budget);
@@ -365,7 +385,8 @@ export function createConnectionScanFetch(
         const observation = await currentUtxo(output);
         if (observation) return { nodeIds: [], observation };
       }
-      if (indexed && !indexed.unresolved.length) return unknownSpend();
+      if (indexed && !indexed.unresolved.length && !indexed.transactions.length)
+        return unknownSpend();
       const hash = outputScriptHash(output, options.network);
       if (!hash) return unknownSpend();
       const history = await historyFor(hash, budget);
@@ -376,8 +397,11 @@ export function createConnectionScanFetch(
         if (id === point.txid) continue;
         failureContext = 'transaction';
         const tx = await load(id, budget, candidates.get(id));
-        if (tx?.vin.some((input) => input.txid === point.txid && input.vout === point.vout))
-          matches.push(id);
+        if (!tx || tx.status?.kind === 'inactive') continue;
+        const input = spendingInput(tx, point);
+        if (!input) continue;
+        if (incompatiblePrevout(input.prevout, output)) return conflict();
+        matches.push(id);
       }
       if (matches.length > 1) return conflict();
       if (matches.length) return { nodeIds: [`tx:${matches[0]}`] };
