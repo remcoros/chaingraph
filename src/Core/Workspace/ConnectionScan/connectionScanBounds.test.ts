@@ -86,14 +86,14 @@ describe('connection reconstruction boundaries', () => {
 
   it('never reconstructs through a target branch boundary while other roots remain searchable', async () => {
     const request = ancestry();
-    request.settings.fanOut = 2;
+    request.settings.fanOut = 3;
     const resolve = request.resolveNeighbors;
     request.resolveNeighbors = async (...args) =>
       args[0] === tx(3)
         ? {
             nodeIds: [out(1, 1), out(99)],
             stopReason: 'fan-out',
-            observation: { finding: 'many-inputs', branchCount: 2 },
+            observation: { finding: 'many-inputs', branchCount: 3 },
           }
         : resolve(...args);
     const run = await runConnectionScan(request);

@@ -3,6 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createWorkspace } from '../../../Core/Workspace/createWorkspace';
 import { parseWorkspace } from '../../../Core/Workspace/Persistence';
+import { parseExtendedPublicKey } from '../../../Core/Bitcoin';
 import type { Workspace } from '../../../Core/Workspace/workspace';
 import { PUBLIC_ZPUB } from '../../../../tests/fixtures/bitcoin';
 import { TransactionFetchScope } from '../../../Core/ChainData/transactionScheduler';
@@ -99,11 +100,10 @@ it('reviews a 255-unit equivalent-key label, then applies once with explicit wal
     addresses: [],
   });
   const label = 'é'.repeat(255);
+  const ref = parseExtendedPublicKey(PUBLIC_ZPUB, 'mainnet').bip32Key;
   act(() => f.view.result.current.openLabelImport());
   await act(() =>
-    f.view.result.current.importLabelFile(
-      file(JSON.stringify({ type: 'xpub', ref: PUBLIC_ZPUB, label })),
-    ),
+    f.view.result.current.importLabelFile(file(JSON.stringify({ type: 'xpub', ref, label }))),
   );
   await waitFor(() => expect(f.view.result.current.importPlan?.changes).toHaveLength(1));
   expect(f.edit).not.toHaveBeenCalled();
@@ -224,6 +224,12 @@ it('opens an export preview before download and keeps key labels opt-in', async 
     note: 'Note',
     icon: '★',
     bookmarked: true,
+  };
+  f.current.annotations.entities[`xpub:${PUBLIC_ZPUB}`] = {
+    label: 'Wallet key label',
+    note: '',
+    icon: '',
+    bookmarked: false,
   };
   act(() => f.view.result.current.openLabelExport());
   await waitFor(() => expect(f.view.result.current.exportPlan?.recordCount).toBe(1));

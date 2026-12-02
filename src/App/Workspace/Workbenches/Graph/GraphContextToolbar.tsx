@@ -66,6 +66,10 @@ const countLabel = (count: number) => count.toLocaleString('en-US');
 export function GraphContextToolbar(props: GraphContextToolbarProps) {
   const outputCount = Math.max(0, props.outputCount ?? 0);
   const lastTransactionCount = Math.max(0, props.lastTransactionCount ?? 0);
+  const outputsLabel = outputCount ? `Show outputs (${outputCount})` : 'Look up address outputs';
+  const lastTransactionsLabel = lastTransactionCount
+    ? `Show last 5 transactions (${lastTransactionCount})`
+    : 'Look up last 5 transactions';
   const hiddenCount = props.hiddenCount ?? 0;
   const hasTransactionDetails = !!props.sides && props.selectedKind !== 'output';
   const selectionActions =
@@ -216,31 +220,26 @@ export function GraphContextToolbar(props: GraphContextToolbarProps) {
             <button
               className="graph-context-action"
               type="button"
-              aria-label={`Show outputs (${outputCount})`}
-              title={`Show outputs (${outputCount})`}
-              disabled={
-                props.busy || outputCount === 0 || !props.canShowOutputs || !props.onShowOutputs
-              }
+              aria-label={outputsLabel}
+              title={outputsLabel}
+              disabled={props.busy || !props.canShowOutputs || !props.onShowOutputs}
               onClick={props.onShowOutputs}
             >
               <ArrowRightFromLine size={15} aria-hidden="true" />
-              <span>({countLabel(outputCount)})</span>
+              {outputCount > 0 && <span>({countLabel(outputCount)})</span>}
             </button>
             <button
               className="graph-context-action"
               type="button"
-              aria-label={`Show last 5 transactions (${lastTransactionCount})`}
-              title={`Show last 5 transactions (${lastTransactionCount})`}
+              aria-label={lastTransactionsLabel}
+              title={lastTransactionsLabel}
               disabled={
-                props.busy ||
-                lastTransactionCount === 0 ||
-                !props.canShowLastTransactions ||
-                !props.onShowLastTransactions
+                props.busy || !props.canShowLastTransactions || !props.onShowLastTransactions
               }
               onClick={props.onShowLastTransactions}
             >
               <Box size={15} aria-hidden="true" />
-              <span>({countLabel(lastTransactionCount)})</span>
+              {lastTransactionCount > 0 && <span>({countLabel(lastTransactionCount)})</span>}
             </button>
           </div>
           {selectionActions}

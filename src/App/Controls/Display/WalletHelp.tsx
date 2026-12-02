@@ -62,7 +62,6 @@ export function WalletHelp({
       event.preventDefault();
       event.stopImmediatePropagation();
       cancelClose();
-      trigger.current?.focus({ preventScroll: true });
       setOpen(false);
     };
     place();

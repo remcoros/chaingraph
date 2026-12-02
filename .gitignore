@@ -3,7 +3,7 @@ dist/
 dist-demo/
 .env
 .env.*
-!.env.example
+!/.env.example
 *.log
 test-results/
 playwright-report/
@@ -13,6 +13,7 @@ coverage/
 
 # Dedicated runtime network files and optional mounted cookie/CA material.
 /config/
+.cookie
 
 # Local recordings and browser artifacts are not release assets.
 artifacts/

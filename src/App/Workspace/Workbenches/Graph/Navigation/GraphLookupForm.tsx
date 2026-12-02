@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type RefObject } from 'react';
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Search, Plus } from 'lucide-react';
 import { addressToScriptHash, type Network } from '../../../../../Core/Bitcoin';
 
@@ -8,7 +8,7 @@ export interface GraphLookupFormProps {
   network: Network;
   canLoadChainData: boolean;
   busy: boolean;
-  /** Bumped by the parent to clear the field after a successful lookup or a workspace switch. */
+  /** Bumped by the parent to clear the field on a workspace switch. */
   resetToken: number;
   queryError: string;
   onQueryError: (message: string) => void;
@@ -36,6 +36,7 @@ export function GraphLookupForm({
   onSubmit,
 }: GraphLookupFormProps) {
   const [query, setQuery] = useState('');
+  const queryRevision = useRef(0);
   // Clearing on a parent signal, adjusted during render rather than in an
   // effect, so there is no extra render pass or intermediate paint.
   const [seenReset, setSeenReset] = useState(resetToken);
@@ -60,7 +61,8 @@ export function GraphLookupForm({
       }
     }
     onQueryError('');
-    await onSubmit(trimmed);
+    const submittedRevision = queryRevision.current;
+    if ((await onSubmit(trimmed)) && queryRevision.current === submittedRevision) setQuery('');
   };
 
   return (
@@ -74,6 +76,7 @@ export function GraphLookupForm({
         aria-invalid={!!queryError}
         aria-describedby={queryError ? 'lookup-error' : undefined}
         onChange={(event) => {
+          queryRevision.current++;
           setQuery(event.target.value);
           if (queryError) onQueryError('');
         }}

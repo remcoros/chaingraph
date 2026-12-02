@@ -6,6 +6,7 @@ import { removeWorkspaceEntity } from '../../../../App/Workspace/entityRemoval';
 import { createBrowserWorkspaceStore } from './workspaceStoreFixture';
 import type { WorkspaceStore } from '../../Session/WorkspaceStore';
 import { applyWalletScan } from '../../Wallets/walletActivity';
+import { mergeFlowInputs } from '../../flowInputContext';
 
 const parent = 'a'.repeat(64),
   child = 'b'.repeat(64);
@@ -44,6 +45,27 @@ function annotate(store: WorkspaceStore, id: string) {
   }));
 }
 describe('quiet context transitions across workspace Undo', () => {
+  it('restores a removed independent parent without inheriting its later Flow context', () => {
+    const { store, id } = fixture();
+    store.update(id, (w) => clearContextProvenance(w, [parent]), false);
+    const original = store.getUnlocked(id)!.data.chainData.transactions[parent];
+    store.update(id, (w) => removeWorkspaceEntity(w, `tx:${parent}`));
+    expect(store.getUnlocked(id)!.data.chainData.transactions[parent]).toBeUndefined();
+    store.update(
+      id,
+      (w) => mergeFlowInputs(w, child, { txid: parent, vout: 0 }, [original]),
+      false,
+    );
+    expect(store.getUnlocked(id)!.data.view.inputContext).toEqual({ [parent]: [0] });
+    store.undo(id);
+    const restored = store.getUnlocked(id)!.data;
+    expect(restored.view.inputContext).toBeUndefined();
+    expect(restored.chainData.contextTransactionIds).toBeUndefined();
+    expect(removeWorkspaceEntity(restored, `tx:${child}`).chainData.transactions[parent]).toEqual(
+      original,
+    );
+  });
+
   it('keeps an explicitly loaded parent independent after undoing an older annotation', () => {
     const { store, id } = fixture();
     annotate(store, id);

@@ -42,10 +42,19 @@ describe('explicit current UTXO observation', () => {
     expect(observation.bestblock).toBeUndefined();
     expect(observation.confirmations).toBeUndefined();
   });
-  it('accepts mempool or immature coinbase observations without claiming spendability', async () => {
-    respond({ ...response, confirmations: 0, coinbase: true });
-    expect((await fetchCurrentUtxo('mainnet', txid, 0, output)).status).toBe('unspent');
-  });
+  it.each([
+    { confirmations: 0, coinbase: false },
+    { confirmations: 1, coinbase: true },
+  ])(
+    'accepts a mempool or immature coinbase output without claiming spendability',
+    async (placement) => {
+      respond({ ...response, ...placement });
+      expect(await fetchCurrentUtxo('mainnet', txid, 0, output)).toMatchObject({
+        status: 'unspent',
+        confirmations: placement.confirmations,
+      });
+    },
+  );
   it.each([
     {},
     false,
@@ -54,6 +63,7 @@ describe('explicit current UTXO observation', () => {
     { ...response, value: 21_000_001 },
     { ...response, value: 0.000000001 },
     { ...response, confirmations: -1 },
+    { ...response, confirmations: 0, coinbase: true },
     { ...response, bestblock: 'bad' },
     { ...response, scriptPubKey: { hex: '0' } },
     { ...response, scriptPubKey: { hex: 'gg' } },

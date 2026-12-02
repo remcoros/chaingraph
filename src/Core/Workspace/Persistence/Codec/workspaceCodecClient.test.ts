@@ -66,7 +66,10 @@ describe('browser encrypted-save worker lifecycle', () => {
   it('sanitizes worker failures, terminates and allows a fresh retry', async () => {
     setup();
     const result = encryptWorkspaceOffThread(workspace, 'public fixture password');
-    const rejected = expect(result).rejects.toThrow('worker stopped');
+    const rejected = Promise.all([
+      expect(result).rejects.toThrow('worker stopped'),
+      expect(result).rejects.not.toThrow('secret upstream detail'),
+    ]);
     const worker = await latest();
     worker.onerror?.({ preventDefault() {}, message: 'secret upstream detail' } as ErrorEvent);
     await rejected;
@@ -82,11 +85,15 @@ describe('browser encrypted-save worker lifecycle', () => {
     const idle = new Promise<void>((resolve) => {
       resume = resolve;
     });
+    const checkActivity = vi.fn(() => idle);
     const first = encryptWorkspaceOffThread(workspace, 'public fixture password');
-    const second = encryptWorkspaceOffThread(workspace, 'public fixture password', () => idle);
-    (await latest()).success();
+    const second = encryptWorkspaceOffThread(workspace, 'public fixture password', checkActivity);
+    const worker = await latest();
+    expect(checkActivity).not.toHaveBeenCalled();
+    worker.success();
     await first;
-    await Promise.resolve();
+    await vi.waitFor(() => expect(checkActivity).toHaveBeenCalled());
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(FakeWorker.instances).toHaveLength(1);
     resume();
     await vi.waitFor(() => expect(FakeWorker.instances).toHaveLength(2));
@@ -106,6 +113,14 @@ describe('browser encrypted-save worker lifecycle', () => {
     await expect(encryptWorkspaceOffThread(workspace, 'public fixture password')).rejects.toThrow(
       'could not start',
     );
+  });
+  it('reports unavailable Web Crypto before starting a workspace worker', async () => {
+    setup();
+    vi.stubGlobal('crypto', {});
+    await expect(
+      encryptWorkspaceOffThread(workspace, 'public fixture password'),
+    ).rejects.toMatchObject({ code: 'crypto-unavailable' });
+    expect(FakeWorker.instances).toHaveLength(0);
   });
   it('rejects a mismatched response and terminates it', async () => {
     setup();
@@ -197,7 +212,10 @@ describe('browser workspace read worker lifecycle', () => {
     ]) {
       const count = FakeWorker.instances.length;
       const result = decryptWorkspaceOffThread(envelope, 'public fixture password');
-      const rejected = expect(result).rejects.toThrow(message);
+      const rejected = Promise.all([
+        expect(result).rejects.toThrow(message),
+        expect(result).rejects.not.toThrow('secret payload'),
+      ]);
       await vi.waitFor(() => expect(FakeWorker.instances).toHaveLength(count + 1));
       const worker = FakeWorker.instances.at(-1)!;
       worker.onmessage?.({
@@ -213,23 +231,24 @@ describe('browser workspace read worker lifecycle', () => {
     }
   });
 
-  it('shows a validation path without worker error text', async () => {
+  it('keeps private record keys and worker error text out of validation failures', async () => {
     setup();
     const result = decryptWorkspaceOffThread(envelope, 'public fixture password');
-    const rejected = expect(result).rejects.toThrow(
-      'Validation issue at wallets.definitions.0.lastActivity.addedTransactionCount',
-    );
+    const rejected = result.catch((error: Error) => error);
     const worker = await latest();
     worker.onmessage?.({
       data: {
         type: 'workspace-operation-failed',
         id: worker.request!.id,
         code: 'validation',
-        detail: 'wallets.definitions.0.lastActivity.addedTransactionCount',
+        detail: 'chainData.addressHistories.private-fixture-key',
         message: 'private parser text',
       },
     } as MessageEvent);
-    await rejected;
+    const error = await rejected;
+    expect(error).toMatchObject({ code: 'validation' });
+    expect(String(error)).not.toContain('private-fixture-key');
+    expect(String(error)).not.toContain('private parser text');
   });
 
   it('times out a stalled read and terminates the worker', async () => {

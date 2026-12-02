@@ -139,15 +139,6 @@ export function useWalletActivity({
             if (!background) setNotice(message);
             if (initiallyEmpty && result.wallet.lastActivity?.addedTransactionCount) fitAll();
           }
-          if (background && monitorActivity) {
-            const current = workspaces.getUnlocked(session.data.id)?.data;
-            if (current && stillCurrent() && current.chainData.watchedAddresses.length) {
-              attempted.set('watched-addresses', Date.now());
-              await transactions.observe.watchedAddresses(current.chainData.watchedAddresses, {
-                signal,
-              });
-            }
-          }
         } catch (cause) {
           if (stillCurrent())
             setState((previous) => ({
@@ -166,7 +157,17 @@ export function useWalletActivity({
               },
             }));
           if (ownedSignal.current === signal) ownedSignal.current = undefined;
-          await Promise.reject(cause);
+          throw cause;
+        }
+        if (background && monitorActivity && !signal.aborted) {
+          const current = workspaces.getUnlocked(session.data.id)?.data;
+          if (current && stillCurrent() && current.chainData.watchedAddresses.length) {
+            attempted.set('watched-addresses', Date.now());
+            // Quiet address monitoring must not replace the wallet refresh result.
+            await transactions.observe
+              .watchedAddresses(current.chainData.watchedAddresses, { signal })
+              .catch(() => {});
+          }
         }
         if (ownedSignal.current === signal) ownedSignal.current = undefined;
       },

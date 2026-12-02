@@ -547,8 +547,10 @@ export function ConnectionScanPanel(props: Props) {
       const latest =
         latestProgress.current?.run.id === runId
           ? latestProgress.current.run
-          : (current.current.workspace.connectionScans?.runs.find((item) => item.id === runId) ??
-            owner);
+          : (mergeScanRunSnapshots(
+              current.current.workspace.connectionScans?.runs ?? [],
+              liveRuns,
+            ).find((item) => item.id === runId) ?? owner);
       retainResult({
         run: applyScanRecheck(latest, result, checked.observation),
         evidence: { ...currentEvidence, ...checked.evidence },

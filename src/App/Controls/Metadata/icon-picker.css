@@ -16,6 +16,9 @@
   padding: 0;
 }
 .icon-picker-preview {
+  max-inline-size: min(100%, 4ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 1.3rem;
   line-height: 1;
   text-align: center;
@@ -85,6 +88,11 @@
   line-height: 1;
   justify-content: center;
 }
+.icon-palette-choice > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .icon-palette-choice[aria-pressed='true'] {
   border-color: var(--color-accent, #f7931a);
   background: color-mix(in srgb, var(--color-accent, #f7931a) 12%, var(--color-paper));
@@ -95,8 +103,6 @@
 }
 .icon-palette-footer {
   font-size: 11px;
-  position: sticky;
-  bottom: 0;
   flex-shrink: 0;
   background: var(--color-surface);
   border-top: 1px solid var(--color-rule);

@@ -245,6 +245,17 @@ it.each([true, false])(
     await act(() => view.result.current.workspace.graph.navigation.expand('spending', start));
     expect(store.getUnlocked(path.id)!.data.view.graphNodeIds).toContain(`tx:${child.txid}`);
     await act(() =>
+      store.update(
+        path.id,
+        (current) => ({
+          ...current,
+          view: { ...current.view, graphNodeIds: [`tx:${child.txid}`] },
+        }),
+        false,
+      ),
+    );
+    expect(store.getUnlocked(path.id)!.data.view.graphNodeIds).not.toContain(start);
+    await act(() =>
       view.result.current.workspace.graph.navigation.expand('funding', `tx:${child.txid}`),
     );
     expect(store.getUnlocked(path.id)!.data.view.graphNodeIds).toContain(start);

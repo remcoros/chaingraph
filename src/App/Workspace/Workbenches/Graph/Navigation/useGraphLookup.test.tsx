@@ -1,22 +1,34 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useGraphLookup } from './useGraphLookup';
 import { useGraphLookupState } from './useGraphLookupState';
+import { GraphLookupForm } from './GraphLookupForm';
 import { useWorkspaceOperation } from '../../../useWorkspaceOperation';
 import { createWorkspace } from '../../../../../Core/Workspace/createWorkspace';
 import type { WorkspaceCore } from '../../../workspaceCore';
 import type { WorkspaceSelection } from '../../../Selection/useWorkspaceSelection';
 import type { ChainDataAcquisition } from '../../../../../Core/Workspace/Session/chainDataAcquisition';
 import type { useAddressEvidence } from '../Address/useAddressEvidence';
-import { PUBLIC_ZPUB, TX_FUNDING, transactions } from '../../../../../../tests/fixtures/bitcoin';
+import {
+  PUBLIC_ZPUB,
+  TX_FUNDING,
+  TX_SPENDING,
+  transactions,
+} from '../../../../../../tests/fixtures/bitcoin';
 import { deriveAddresses } from '../../../../../Core/Workspace/Wallets/walletDerivation';
 
 afterEach(cleanup);
 
-function fixture(cached = false, canLoadChainData = true) {
+function fixture(
+  cached: boolean | 'placeholder' = false,
+  canLoadChainData = true,
+  prefetchDepth: 0 | 1 | 2 = 0,
+) {
   const workspace = createWorkspace('Foreground lookup', 'mainnet');
-  if (cached) workspace.chainData.transactions = structuredClone(transactions);
+  if (cached === 'placeholder')
+    workspace.chainData.transactions[TX_SPENDING] = structuredClone(transactions[TX_SPENDING]);
+  else if (cached) workspace.chainData.transactions = structuredClone(transactions);
   const core = {
     activeWorkspace: workspace,
     activeWorkspaceRef: { current: workspace },
@@ -25,7 +37,7 @@ function fixture(cached = false, canLoadChainData = true) {
     setNotice: vi.fn(),
     workspaces: { getUnlocked: () => ({ data: workspace }) },
   } as unknown as WorkspaceCore;
-  const read = vi.fn(async () => transactions[TX_FUNDING]);
+  const read = vi.fn(async (_txid: string) => transactions[TX_FUNDING]);
   const observe = vi.fn();
   const reveal = vi.fn();
   const addressHistory = vi.fn();
@@ -46,7 +58,7 @@ function fixture(cached = false, canLoadChainData = true) {
         startAddressHistoryLoad: addressHistory,
       } as unknown as ReturnType<typeof useAddressEvidence>,
       canLoadChainData,
-      prefetchDepth: 0,
+      prefetchDepth,
       reveal,
     });
     return { operation, lookup, state };
@@ -89,7 +101,6 @@ it.each([
   expect(completed).toBe(true);
   expect(backgroundSignal.aborted).toBe(true);
   expect(f.reveal).toHaveBeenCalledWith(expected);
-  expect(f.result.current.state.resetToken).toBe(1);
   if (expected.startsWith('addr:'))
     expect(f.addressHistory).toHaveBeenCalledWith(text.toLowerCase());
   else {
@@ -130,6 +141,75 @@ it('still opens loaded evidence while live lookups are unavailable', async () =>
   });
   expect(f.reveal).toHaveBeenCalledWith(`tx:${TX_FUNDING}`);
   expect(f.read).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  'opens an input-derived outpoint with live availability %s',
+  async (canLoad) => {
+    const f = fixture('placeholder', canLoad);
+    await act(async () => {
+      expect(await f.result.current.lookup.submit(`${TX_FUNDING}:0`)).toBe(true);
+    });
+    expect(f.reveal).toHaveBeenCalledExactlyOnceWith(`out:${TX_FUNDING}:0`);
+    expect(f.read).toHaveBeenCalledTimes(canLoad ? 1 : 0);
+    expect(f.observe).toHaveBeenCalledWith(
+      expect.any(String),
+      canLoad ? [transactions[TX_FUNDING]] : [],
+      { promotionIds: [TX_FUNDING] },
+    );
+  },
+);
+
+it('preserves a newly typed query while the submitted transaction is loading', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.read.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return transactions[TX_FUNDING];
+  });
+  const { lookup, state } = f.result.current;
+  render(
+    <GraphLookupForm
+      {...state}
+      network="mainnet"
+      busy={false}
+      canLoadChainData
+      queryError={state.error}
+      onQueryError={state.setError}
+      onSubmit={lookup.submit}
+    />,
+  );
+  const input = screen.getByRole<HTMLInputElement>('textbox');
+  fireEvent.change(input, { target: { value: TX_FUNDING } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /add to graph/i }));
+  });
+  fireEvent.change(input, { target: { value: TX_SPENDING } });
+  await act(async () => {
+    release();
+  });
+  expect(input.value).toBe(TX_SPENDING);
+  expect(f.reveal).toHaveBeenCalledWith(`tx:${TX_FUNDING}`);
+});
+
+it('counts an uncached lookup root against the action download limit', async () => {
+  const f = fixture(false, true, 1);
+  const root = {
+    ...transactions[TX_FUNDING],
+    vin: Array.from({ length: 500 }, (_, id) => ({
+      txid: (id + 1).toString(16).padStart(64, '0'),
+      vout: 0,
+    })),
+  };
+  f.read.mockImplementation(async (txid) =>
+    txid === TX_FUNDING ? root : { ...transactions[TX_FUNDING], txid },
+  );
+  await act(async () => {
+    expect(await f.result.current.lookup.submit(TX_FUNDING)).toBe(true);
+  });
+  expect(f.read).toHaveBeenCalledTimes(500);
 });
 
 it('drops a lookup if selection changes while automatic work is yielding', async () => {

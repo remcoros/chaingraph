@@ -661,10 +661,7 @@ export function NodeInspector({
                   disabled={!!previousReason}
                   title={previousReason || `Open creating transaction: ${selected.txid}`}
                   aria-label={`Open creating transaction: ${selected.txid}`}
-                  onClick={() => {
-                    if (tx && onSelectNode) onSelectNode(transactionReference(tx.txid));
-                    else onExpand('funding');
-                  }}
+                  onClick={() => onExpand('funding')}
                 >
                   <code>
                     <ResponsiveIdentifier value={selected.txid} preferFull />

@@ -39,3 +39,8 @@
   max-height: 320px;
   overflow: auto;
 }
+.witness-items > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

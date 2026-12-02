@@ -102,7 +102,7 @@ select {
   max-width: 100%;
   color: var(--color-ink);
   background: var(--color-paper);
-  border: 1px solid var(--color-rule);
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radius-sm);
   padding: 9px 10px;
 }
@@ -700,7 +700,7 @@ small,
   min-width: 0;
   justify-content: center;
 }
-.panel-collapse-toggle {
+.panel-tabs .panel-collapse-toggle {
   display: none;
 }
 .panel-body {

@@ -169,10 +169,8 @@ export function WalletDialogs({ workspace }: Props) {
                   (wallet) =>
                     wallet.key === newWallet.key && wallet.scriptType === newWallet.scriptType,
                 )
-              ) {
-                workspace.setError('That wallet is already in this workspace.');
-                return;
-              }
+              )
+                return 'That wallet is already in this workspace.';
               workspace.edit((current) => ({
                 ...current,
                 wallets: {
@@ -188,6 +186,7 @@ export function WalletDialogs({ workspace }: Props) {
                 mobile: 'right',
               }));
               workspace.switchWorkbench('wallet', { focus: 'workbench' });
+              return undefined;
             }}
             onClose={() => workspace.dialogs.closeAddWallet()}
           />

@@ -185,6 +185,9 @@ describe('workspace tag import boundary', () => {
     const annotation = structuredClone(workspace.annotations.entities);
     const envelope = await encryptWorkspace(parseWorkspace(workspace), 'public fixture password');
     expect(JSON.stringify(envelope)).not.toContain('Private relationship');
+    await expect(decryptWorkspace(envelope, 'different fixture password')).rejects.toMatchObject({
+      code: 'unlock-failed',
+    });
     const restored = parseWorkspace(await decryptWorkspace(envelope, 'public fixture password'));
     expect(restored.annotations.tags).toEqual(workspace.annotations.tags);
     expect(restored.annotations.entities).toEqual(annotation);

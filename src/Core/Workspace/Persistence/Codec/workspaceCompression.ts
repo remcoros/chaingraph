@@ -15,7 +15,7 @@ function byteStream(
         controller.close();
         return;
       }
-      controller.enqueue(bytes.slice(offset, offset + chunkSize));
+      controller.enqueue(bytes.subarray(offset, offset + chunkSize));
       offset += chunkSize;
     },
   });

@@ -1,7 +1,7 @@
 import { sats, type Network } from '../Bitcoin';
 import { decodeRawTransaction as decodeBitcoinTransaction } from '../Bitcoin/rawTransaction';
 import type { Transaction } from './transaction';
-import { rpc } from './api';
+import { classifyRpcFailure, rpc } from './api';
 
 export interface RawInspection {
   hex: string;
@@ -56,17 +56,26 @@ export async function fetchRawInspection(
   signal: AbortSignal,
 ): Promise<RawInspection> {
   let raw: unknown;
+  const params = [transaction.txid, false];
+  const blockhash = transaction.status?.blockhash;
   try {
-    raw = await rpc(network, 'core', 'getrawtransaction', [transaction.txid, false], signal);
+    try {
+      raw = await rpc(
+        network,
+        'core',
+        'getrawtransaction',
+        blockhash === undefined ? params : [...params, blockhash],
+        signal,
+      );
+    } catch (error) {
+      if (blockhash === undefined || signal.aborted || classifyRpcFailure(error) === 'rate-limited')
+        throw error;
+      // The saved block can be stale. Core may still find the transaction by ID.
+      raw = await rpc(network, 'core', 'getrawtransaction', params, signal);
+    }
   } catch (error) {
-    if (signal.aborted) throw error;
-    raw = await rpc(
-      network,
-      'electrum',
-      'blockchain.transaction.get',
-      [transaction.txid, false],
-      signal,
-    );
+    if (signal.aborted || classifyRpcFailure(error) === 'rate-limited') throw error;
+    raw = await rpc(network, 'electrum', 'blockchain.transaction.get', params, signal);
   }
   signal.throwIfAborted();
   return decodeRawTransaction(raw, transaction);

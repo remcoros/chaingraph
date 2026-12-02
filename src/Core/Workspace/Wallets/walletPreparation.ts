@@ -105,6 +105,11 @@ function findingWalletDependencies(workspace: Workspace): Dependencies {
   ]);
 }
 
+function withScanDate(relationships: PreparedWallet['relationships'], scannedAt?: string) {
+  if (relationships.coverage.scannedAt === scannedAt) return relationships;
+  return { ...relationships, coverage: { ...relationships.coverage, scannedAt } };
+}
+
 /** Prepared views belong to one unlocked session, never its encrypted payload.
  * Dependencies are immutable source references, not the workspace wrapper or view.
  * Only the current chain snapshot, initial view and latest UTXO observation per
@@ -147,19 +152,14 @@ export class WalletPreparationCache {
     const review = utxos ? cached.withUtxos : cached.withoutUtxos;
     if (!review || !sameCoinEvidence(review.check, utxos)) return undefined;
     const value = review.value;
+    const relationships = withScanDate(value.relationships, wallet.scannedAt);
     if (
+      relationships === value.relationships &&
       value.review.coverage.scannedAt === wallet.scannedAt &&
       value.review.coverage.utxoCheckedAt === utxos?.checkedAt
     )
       return value;
     // Check dates decorate accepted evidence; they do not rebuild goals or findings.
-    const relationships =
-      value.relationships.coverage.scannedAt === wallet.scannedAt
-        ? value.relationships
-        : {
-            ...value.relationships,
-            coverage: { ...value.relationships.coverage, scannedAt: wallet.scannedAt },
-          };
     cached.relationships = relationships;
     review.value = {
       ...value,
@@ -224,6 +224,7 @@ export class WalletPreparationCache {
       cached.withoutUtxos = undefined;
       cached.reviewDependencies = metadata;
     }
+    cached.relationships = withScanDate(cached.relationships, wallet.scannedAt);
     // Prepare only the requested projection. Keep an earlier no-check view if it exists.
     const reconciledUtxos = reconcileWalletUtxos(
       utxos?.records ?? [],

@@ -8,7 +8,7 @@ The backend discovers `.env.mainnet` and `.env.testnet4` in its working director
 
 These files use dotenv syntax: quote values containing `#`, and keep any intentional quotes inside the chosen quoting style. Dollar signs are not expanded. Files are parsed independently, never sourced by a shell, merged into `process.env`, or supplied to Compose `env_file`. A plain `.env` file is not a runtime fallback. Do not load two network files with Node's `--env-file` options; that would merge their identically named settings before the application starts.
 
-Core and Fulcrum must both serve the file's network. Their reported chain/genesis is checked before relevant requests. `GET /api/networks` reports configured networks; `GET /api/status?network=mainnet` checks one pair. The frontend uses the workspace network on every request and shows each pair's health independently. Newly created workspaces can select only configured networks. Importing or unlocking a workspace for an unconfigured network opens its saved data for offline inspection and editing, with a clear backend-network error and disabled live queries.
+Core and Fulcrum must both serve the file's network. Chaingraph checks Core's chain label and verifies both nodes' genesis against the configured network before using Fulcrum. `GET /api/networks` reports configured networks; `GET /api/status?network=mainnet` checks one pair. The frontend uses the workspace network on every request and shows each pair's health independently. Newly created workspaces can select only configured networks. Importing or unlocking a workspace for an unconfigured network opens its saved data for offline inspection and editing, with a clear backend-network error and disabled live queries.
 
 ## Optional exact-output spender lookup
 
@@ -24,9 +24,10 @@ environment does not override isolated network files.
 
 Exact spending checks explicitly require confirmed-index coverage. If Core is
 older, the index is missing/syncing, a request times out, or the reply/data cannot
-be validated, Chaingraph uses bounded Electrum history fallback. A failed direct
-RPC pauses further upstream index attempts on that network for 30 seconds; a
-later user action retries after expiry. Discovery advertises the application
+be validated, Chaingraph uses bounded Electrum history fallback. An index RPC
+failure or invalid reply pauses further index attempts on that network for 30
+seconds. Chain checks, queue admission and response size limits apply only to
+the current request. Discovery advertises the application
 opt-in, not index health. Errors are sanitized and do not distinguish missing
 from syncing indexes using upstream exception text.
 
@@ -37,8 +38,8 @@ feedback points to `txospenderindex` and
 is advertised but the exact lookup could not be used, feedback reports that
 bounded condition without diagnosing the upstream cause.
 
-An opted-in backend permits 64 KiB request bodies for batches up to 500 exact
-outpoints; the default body limit stays 16 KiB. Normal response, queue, concurrency
+Opting in on either network raises the shared API body limit from 16 KiB to
+64 KiB for batches up to 500 exact outpoints. Normal response, queue, concurrency
 and timeout settings still apply. Browser expansion uses at most 500 candidate
 transactions per action, reserving history-fallback capacity. Partial work needs
 explicit continuation. Graph expansion remains explicit, saved conflicting spends
@@ -108,13 +109,18 @@ Shared server settings come from the process environment, separately from networ
 | `SERVER_HOST` | `127.0.0.1` | Native HTTP bind address |
 | `SERVER_PORT` | `3000` | Native HTTP port |
 | `CORS_ALLOW_ORIGINS` | Empty | Comma-separated exact frontend origins |
-| `SERVER_HANDLER_TIMEOUT_MS` | `120000` | Whole HTTP request budget |
+| `SERVER_HANDLER_TIMEOUT_MS` | `120000` | RPC or status handler budget after parsing the request |
 | `MAX_RESPONSE_BYTES` | `5242880` | Shared response bound; each network file also sets its upstream bound |
 | `RATE_LIMIT_MAX` | `0` | Inbound HTTP request maximum; zero disables rate limiting |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Inbound rate-limit interval |
 | `CHAINGRAPH_NETWORK_CONFIG_DIR` | Working directory | Native network file discovery directory |
 
 For example, `SERVER_PORT=4300 CHAINGRAPH_NETWORK_CONFIG_DIR=./config npm start` serves a built native application using that dedicated directory. The dev launcher adds its loopback frontend origin and keeps upstream settings out of Vite's environment.
+
+When an HTTPS reverse proxy forwards requests to Chaingraph over HTTP, preserve
+the public `Host` header and add the exact public HTTPS origin to
+`CORS_ALLOW_ORIGINS`. For example, use `https://analysis.example.org` when that
+is the address users open in their browser.
 
 ## Use a verified public release
 

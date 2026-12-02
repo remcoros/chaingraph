@@ -311,6 +311,7 @@
 }
 .address-history-row {
   display: grid;
+  width: 100%;
   grid-template-columns: minmax(0, 1fr) minmax(90px, auto);
   align-items: center;
   gap: 8px;

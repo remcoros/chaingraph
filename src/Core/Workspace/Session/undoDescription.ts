@@ -27,15 +27,13 @@ function counted(verb: string, count: number, noun: string) {
 
 function membershipDescription(before: readonly string[], after: readonly string[]) {
   const { added, removed } = difference(before, after);
-  if ((!added.length && !removed.length) || (added.length && removed.length)) return;
+  if (!added.length && !removed.length) return;
+  if (added.length && removed.length) return 'Change view';
   const ids = added.length ? added : removed;
-  const noun = ids.every((id) => id.startsWith('out:'))
-    ? 'output'
-    : ids.every((id) => id.startsWith('tx:'))
-      ? 'transaction'
-      : ids.every((id) => id.startsWith('addr:'))
-        ? 'address'
-        : 'node';
+  let noun = 'node';
+  if (ids.every((id) => id.startsWith('out:'))) noun = 'output';
+  else if (ids.every((id) => id.startsWith('tx:'))) noun = 'transaction';
+  else if (ids.every((id) => id.startsWith('addr:'))) noun = 'address';
   // Addresses have a different plural from the other graph entities.
   if (noun === 'address' && ids.length > 1)
     return `${added.length ? 'Add' : 'Remove'} ${ids.length} addresses`;
@@ -103,43 +101,28 @@ export function describeWorkspaceChange(before: Workspace, after: Workspace): st
     const oldTags = new Map((before.annotations.tags ?? []).map((tag) => [tag.id, tag]));
     const newTags = new Map((after.annotations.tags ?? []).map((tag) => [tag.id, tag]));
     const { added, removed } = difference([...oldTags.keys()], [...newTags.keys()]);
-    const edited = [...newTags].filter(([id, tag]) => {
+    const edited = [...newTags].flatMap(([id, tag]) => {
       const oldTag = oldTags.get(id);
-      if (!oldTag || oldTag === tag) return false;
+      if (!oldTag || oldTag === tag) return [];
       const fields = changedKeys(oldTag, tag);
-      if (fields.has('nodeIds')) {
-        const members = difference(oldTag.nodeIds, tag.nodeIds);
-        if (!members.added.length && !members.removed.length) fields.delete('nodeIds');
-      }
-      return fields.size > 0;
+      const members = fields.has('nodeIds') ? difference(oldTag.nodeIds, tag.nodeIds) : undefined;
+      if (members && !members.added.length && !members.removed.length) fields.delete('nodeIds');
+      return fields.size ? [{ fields, members }] : [];
     });
-    let editLabel = 'Edit tag';
-    if (edited.length === 1) {
-      const [id, tag] = edited[0];
-      const oldTag = oldTags.get(id)!;
-      const fields = changedKeys(oldTag, tag);
-      if (fields.size === 1 && fields.has('nodeIds')) {
-        const members = difference(oldTag.nodeIds, tag.nodeIds);
-        editLabel =
-          members.added.length && members.removed.length
-            ? 'Change tags'
-            : members.added.length
-              ? 'Assign tag'
-              : 'Remove tag';
+    let tagLabel: string | undefined;
+    if (added.length && !removed.length && !edited.length)
+      tagLabel = counted('Add', added.length, 'tag');
+    else if (removed.length && !added.length && !edited.length)
+      tagLabel = counted('Remove', removed.length, 'tag');
+    else if (edited.length === 1 && !added.length && !removed.length) {
+      const { fields, members } = edited[0];
+      tagLabel = 'Edit tag';
+      if (members && fields.size === 1 && fields.has('nodeIds')) {
+        if (members.added.length && members.removed.length) tagLabel = 'Change tags';
+        else tagLabel = members.added.length ? 'Assign tag' : 'Unassign tag';
       }
-    }
-    consume(
-      'tags',
-      added.length && !removed.length && !edited.length
-        ? counted('Add', added.length, 'tag')
-        : removed.length && !added.length && !edited.length
-          ? counted('Remove', removed.length, 'tag')
-          : edited.length === 1 && !added.length && !removed.length
-            ? editLabel
-            : added.length || removed.length || edited.length
-              ? 'Change tags'
-              : undefined,
-    );
+    } else if (added.length || removed.length || edited.length) tagLabel = 'Change tags';
+    consume('tags', tagLabel);
   }
 
   if (keys.has('wallets')) {
@@ -152,21 +135,20 @@ export function describeWorkspaceChange(before: Workspace, after: Workspace): st
         return oldWallet && oldWallet !== wallet ? [changedKeys(oldWallet, wallet)] : [];
       })
       .filter((fields) => fields.size);
-    consume(
-      'wallets',
-      added.length && !removed.length && !edits.length
-        ? counted('Add', added.length, 'wallet')
-        : removed.length && !added.length && !edits.length
-          ? counted('Remove', removed.length, 'wallet')
-          : !added.length &&
-              !removed.length &&
-              edits.length &&
-              edits.every((fields) => fields.size === 1 && fields.has('name'))
-            ? counted('Rename', edits.length, 'wallet')
-            : edits.length || added.length || removed.length
-              ? fallback
-              : undefined,
-    );
+    let walletLabel: string | undefined;
+    if (added.length && !removed.length && !edits.length)
+      walletLabel = counted('Add', added.length, 'wallet');
+    else if (removed.length && !added.length && !edits.length)
+      walletLabel = counted('Remove', removed.length, 'wallet');
+    else if (
+      !added.length &&
+      !removed.length &&
+      edits.length &&
+      edits.every((fields) => fields.size === 1 && fields.has('name'))
+    )
+      walletLabel = counted('Rename', edits.length, 'wallet');
+    else if (edits.length || added.length || removed.length) walletLabel = fallback;
+    consume('wallets', walletLabel);
   }
 
   if (keys.has('findings')) {
@@ -189,18 +171,15 @@ export function describeWorkspaceChange(before: Workspace, after: Workspace): st
         fields.delete('stale');
         return fields.size === 1 && fields.has('excluded');
       });
-    consume(
-      'findings',
-      exclusionOnly
-        ? changed.every((finding) => finding.excluded)
-          ? counted('Exclude', changed.length, 'finding')
-          : changed.every((finding) => !finding.excluded)
-            ? counted('Restore', changed.length, 'finding')
-            : 'Edit findings'
-        : changed.length || !sameIds
-          ? 'Run analysis'
-          : undefined,
-    );
+    let findingsLabel: string | undefined;
+    if (exclusionOnly) {
+      if (changed.every((finding) => finding.excluded))
+        findingsLabel = counted('Exclude', changed.length, 'finding');
+      else if (changed.every((finding) => !finding.excluded))
+        findingsLabel = counted('Restore', changed.length, 'finding');
+      else findingsLabel = 'Edit findings';
+    } else if (changed.length || !sameIds) findingsLabel = 'Run analysis';
+    consume('findings', findingsLabel);
   }
 
   if (keys.has('transactions')) {
@@ -213,14 +192,10 @@ export function describeWorkspaceChange(before: Workspace, after: Workspace): st
         before.chainData.transactions[id] &&
         before.chainData.transactions[id] !== after.chainData.transactions[id],
     );
-    const label =
-      !changedExisting && !(added.length && removed.length)
-        ? added.length
-          ? counted('Add', added.length, 'transaction')
-          : removed.length
-            ? counted('Remove', removed.length, 'transaction')
-            : undefined
-        : fallback;
+    let label: string | undefined;
+    if (changedExisting || (added.length && removed.length)) label = fallback;
+    else if (added.length) label = counted('Add', added.length, 'transaction');
+    else if (removed.length) label = counted('Remove', removed.length, 'transaction');
     consume('transactions', label);
     if (label && label !== fallback) {
       // Loaded transaction membership also updates its context and graph projection.

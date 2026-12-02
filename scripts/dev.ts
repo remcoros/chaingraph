@@ -63,8 +63,8 @@ try {
     console.error('Frontend process could not start.');
     stop(1);
   });
-  server.on('exit', (code) => stop(code ?? 0));
-  web.on('exit', (code) => stop(code ?? 0));
+  server.on('exit', (code) => stop(code ?? 1));
+  web.on('exit', (code) => stop(code ?? 1));
   process.on('SIGINT', () => stop());
   process.on('SIGTERM', () => stop());
 } catch {

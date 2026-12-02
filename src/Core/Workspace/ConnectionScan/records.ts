@@ -1,4 +1,5 @@
 import { deduplicateScanRuns } from './results';
+import { scanFindingOutcome } from './connectionScanClassification';
 import { indexPreviousOutputs, type Transaction } from '../../ChainData/index';
 import { isProvablyUnspendable, previousOutputsConflict, type Network } from '../../Bitcoin/index';
 
@@ -101,7 +102,6 @@ export function scanContextPath(result: ScanResult): ScanResult | undefined {
 
 function validateFindingMetadata(result: ScanResult, run: ScanRun): void {
   const finding = result.finding;
-  const natural = finding === 'unspent' || finding === 'coinbase' || finding === 'unspendable';
   const many = finding === 'many-inputs' || finding === 'many-outputs';
   if (
     result.scanDirection &&
@@ -122,9 +122,10 @@ function validateFindingMetadata(result: ScanResult, run: ScanRun): void {
       throw new Error('Scan observation metadata needs a finding type.');
     return;
   }
+  const outcome = scanFindingOutcome(finding);
   if (
     !result.scanDirection ||
-    result.kind !== (natural ? 'endpoint' : 'boundary') ||
+    result.kind !== outcome.kind ||
     result.relationship !== undefined ||
     result.meetingNode !== undefined
   )
@@ -146,14 +147,7 @@ function validateFindingMetadata(result: ScanResult, run: ScanRun): void {
       !result.endpoint.startsWith('out:'))
   )
     throw new Error('Scan finding has the wrong endpoint kind.');
-  const expectedReason = natural
-    ? undefined
-    : many
-      ? 'fan-out'
-      : finding === 'transaction-unavailable' || finding === 'spend-unknown'
-        ? 'unknown'
-        : 'failure';
-  if (result.reason !== expectedReason)
+  if (result.reason !== outcome.reason)
     throw new Error('Scan finding has an inconsistent stopping reason.');
   if (
     many

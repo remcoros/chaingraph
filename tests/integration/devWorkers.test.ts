@@ -25,6 +25,7 @@ beforeAll(async () => {
   loaded.config.cacheDir = join(cacheDirectory, 'development');
   developmentServer = await createServer({
     ...loaded.config,
+    base: '/',
     configFile: false,
     mode: 'development',
     logLevel: 'silent',
@@ -56,6 +57,7 @@ beforeAll(async () => {
   graphDependencyUrl = new URL(dependency![1], origin);
   server = await createServer({
     ...loaded.config,
+    base: '/',
     // React's plugin adds optimized runtimes even with an empty include list.
     // Keep transform checks from replacing a running dev server's dependency files.
     cacheDir: join(cacheDirectory, 'checks'),

@@ -1,7 +1,8 @@
 import { ScanBudgetExceeded, validateScanSettings, type ScanBudget } from './connectionScan';
-import type { ScanRun } from './connectionScans';
+import type { ScanRun, ScanStopReason } from './connectionScans';
 import type { Transaction } from '../../ChainData';
 import { createConnectionScanFetch, type ConnectionScanFetchOptions } from './connectionScanFetch';
+import { scanResultEvidenceIds } from './records';
 import type {
   ConnectionScanRequest,
   ScanWorkerInput,
@@ -28,6 +29,7 @@ export function runConnectionScanInWorker(
   const settings = validateScanSettings(options.request.settings);
   if (options.scope.closed || options.isCurrent?.() === false)
     return Promise.reject(new DOMException('Scan session closed.', 'AbortError'));
+  if (options.signal?.aborted) return Promise.reject(options.signal.reason);
   const request = structuredClone({ ...options.request, settings });
   const controller = new AbortController();
   const signal = options.signal
@@ -52,17 +54,10 @@ export function runConnectionScanInWorker(
     // Every in-flight resolver reserves from the same run-wide transaction allowance.
     const examined = new Set<string>();
     const pathEvidence = (run: ScanRun): Record<string, Transaction> => {
-      const ids = new Set(
-        run.results.flatMap((result) =>
-          [...result.path, ...(result.context?.path ?? [])].map((id) => id.split(':')[1]!),
-        ),
-      );
+      const ids = new Set(run.results.flatMap((result) => [...scanResultEvidenceIds(result)]));
       return Object.fromEntries(
         [...ids].flatMap((id) => (adapter.evidence[id] ? [[id, adapter.evidence[id]]] : [])),
       );
-    };
-    const send = (message: ScanWorkerInput) => {
-      if (!settled) worker.postMessage(message);
     };
     const cleanup = () => {
       settled = true;
@@ -76,6 +71,14 @@ export function runConnectionScanInWorker(
       if (!settled) {
         cleanup();
         reject(error);
+      }
+    };
+    const send = (message: ScanWorkerInput) => {
+      if (settled) return;
+      try {
+        worker.postMessage(message);
+      } catch {
+        fail(new Error('Could not dispatch the scan. Retry the scan.'));
       }
     };
     const close = () => fail(new DOMException('Scan session closed.', 'AbortError'));
@@ -95,6 +98,8 @@ export function runConnectionScanInWorker(
     options.signal?.addEventListener('abort', cancel, { once: true });
     options.scope.signal.addEventListener('abort', close, { once: true });
     worker.onerror = () => fail(new Error('Scan worker stopped unexpectedly. Retry the scan.'));
+    worker.onmessageerror = () =>
+      fail(new Error('Could not read the scan result. Retry the scan.'));
     worker.onmessage = (event: MessageEvent<ScanWorkerOutput>) => {
       if (!current()) return;
       const message = event.data;
@@ -102,31 +107,31 @@ export function runConnectionScanInWorker(
         fail(new Error('Could not complete the scan. Retry with smaller limits.'));
         return;
       }
-      if (message.type === 'progress') {
+      if (message.type === 'progress' || message.type === 'complete') {
+        const complete = message.type === 'complete';
         if (
-          message.run.results.length > lastResultCount ||
-          Date.now() - lastProgress >= 100 ||
-          message.run.status !== 'running'
-        ) {
-          lastProgress = Date.now();
-          lastResultCount = message.run.results.length;
-          options.onProgress?.(
-            {
-              ...message.run,
-              examined: Math.max(examinedCount, message.run.examined),
-            },
-            pathEvidence(message.run),
-          );
+          !complete &&
+          message.run.results.length <= lastResultCount &&
+          Date.now() - lastProgress < 100 &&
+          message.run.status === 'running'
+        )
+          return;
+        const run = { ...message.run, examined: Math.max(examinedCount, message.run.examined) };
+        let evidence: Record<string, Transaction>;
+        try {
+          evidence = pathEvidence(run);
+        } catch {
+          fail(new Error('Could not read the scan result. Retry the scan.'));
+          return;
         }
-        return;
-      }
-      if (message.type === 'complete') {
-        const evidence = pathEvidence(message.run);
-        cleanup();
-        resolve({
-          run: { ...message.run, examined: Math.max(examinedCount, message.run.examined) },
-          evidence,
-        });
+        if (complete) {
+          cleanup();
+          resolve({ run, evidence });
+        } else {
+          lastProgress = Date.now();
+          lastResultCount = run.results.length;
+          options.onProgress?.(run, evidence);
+        }
         return;
       }
       if (!Number.isSafeInteger(message.id) || message.id <= lastRequest) return;
@@ -165,28 +170,21 @@ export function runConnectionScanInWorker(
             send({ type: 'neighbors', id: message.id, neighbors, examinedTxids: examinedTxids() });
         },
         (error: unknown) => {
-          if (current())
-            send({
-              type: 'neighbors',
-              id: message.id,
-              examinedTxids: examinedTxids(),
-              error:
-                error instanceof ScanBudgetExceeded
-                  ? error.reason
-                  : signal.aborted
-                    ? Date.now() >= deadline
-                      ? 'time'
-                      : 'cancelled'
-                    : 'failure',
-            });
+          if (!current()) return;
+          let reason: ScanStopReason = 'failure';
+          if (error instanceof ScanBudgetExceeded) reason = error.reason;
+          else if (signal.aborted && Date.now() >= deadline) reason = 'time';
+          else if (signal.aborted) reason = 'cancelled';
+          send({
+            type: 'neighbors',
+            id: message.id,
+            examinedTxids: examinedTxids(),
+            error: reason,
+          });
         },
       );
     };
-    try {
-      send({ type: 'start', request });
-      if (options.signal?.aborted) cancel();
-    } catch {
-      fail(new Error('Could not dispatch the scan. Retry the scan.'));
-    }
+    if (options.signal?.aborted) fail(new DOMException('Scan cancelled.', 'AbortError'));
+    else send({ type: 'start', request });
   });
 }

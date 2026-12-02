@@ -77,7 +77,7 @@ src/
       transaction.ts                native input/output shapes
     Browser/                        generic mechanisms such as file downloads
     ChainData/                      chain models, observation rules and live queries
-      index.ts                      public models, validation and query functions
+      index.ts                      public models, validation and pure helpers
       transaction.ts                one Transaction with its latest observed status
       transactionValidation.ts      transaction shape and network validity
       transactionStatus.ts          placement and history-height transformations
@@ -170,7 +170,7 @@ tests/
 | Task                         | Start here                                                                                                      | Tests                                                                       |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | Creation, import or unlock   | App workspace dialogs, Core `createWorkspace`, Persistence                                                      | Dialog tests and workspace integration tests                                |
-| Autosave, locking or undo    | Core `Session/`, App `Store/`, Persistence `Browser/`                                                           | Colocated history tests and workspace integration tests                     |
+| Autosave, locking or undo    | Core `Session/`, App `Workspace/useWorkspaces.ts` and `Workspace/useWorkspaceHistory.ts`, Persistence `Browser/` | Colocated history tests and workspace integration tests                     |
 | Wallet discovery or review   | Core `Wallets/`, App Wallet workbench                                                                           | Colocated rules; Bitcoin/wallet integration tests                           |
 | Connection scanning          | Core `ConnectionScan/`, App Graph `ConnectionScan/`                                                             | Colocated engine tests and connection-scan integration tests                |
 | Analysis algorithms          | Core `Analysis/`                                                                                                | Colocated algorithm/recovery tests; format integration tests                |

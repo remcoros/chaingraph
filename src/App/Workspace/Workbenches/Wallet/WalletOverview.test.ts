@@ -169,3 +169,16 @@ it('shows the unavailable-chain reason even when a balance issue is also present
   ).toBe(true);
   expect(within(screen.getByRole('status')).queryByRole('button', { name: /retry/i })).toBeNull();
 });
+
+it('restores focus to Wallet actions after changing automatic refresh', () => {
+  const props = fixture();
+  render(createElement(WalletOverview, props));
+  const trigger = screen.getByRole('button', { name: 'Wallet actions' });
+  fireEvent.click(trigger);
+  const automatic = screen.getByRole('menuitemcheckbox', { name: 'Automatic refresh' });
+  automatic.focus();
+  fireEvent.click(automatic);
+  expect(props.discovery!.setMonitorActivity).toHaveBeenCalledWith(false);
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});

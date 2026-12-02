@@ -1,4 +1,4 @@
-import { previousOutputsConflict, type Network } from '../Bitcoin';
+import { MAX_MONEY_SATS, previousOutputsConflict, sats, type Network } from '../Bitcoin';
 import type { Transaction } from './transaction';
 /** Preserve compatible enrichment when a status refresh returns less verbose data. */
 export function mergeTransactionObservations(
@@ -21,20 +21,70 @@ export function mergeTransactionObservations(
     const n = input.vout!;
     if (previousOutputsConflict({ n, ...before.prevout }, { n, ...input.prevout }, network))
       throw new Error('Conflicting previous-output observations.');
+    const beforeScript = before.prevout.scriptPubKey;
+    const script = input.prevout.scriptPubKey;
     return {
       ...input,
       prevout: {
         ...before.prevout,
         ...input.prevout,
-        scriptPubKey: { ...before.prevout.scriptPubKey, ...input.prevout.scriptPubKey },
+        scriptPubKey: {
+          ...beforeScript,
+          ...script,
+          type:
+            script.type && script.type !== 'nonstandard'
+              ? script.type
+              : (beforeScript.type ?? script.type),
+        },
       },
     };
   });
-  const status =
+  const inputTotal = vin.reduce(
+    (total, input) => total + (input.prevout ? sats(input.prevout.value) : 0),
+    0,
+  );
+  if (inputTotal > MAX_MONEY_SATS)
+    throw new Error('Transaction previous-output total exceeds the Bitcoin money limit.');
+  const vout = incoming.vout.map((output) => {
+    const before = previous.vout[output.n];
+    const script = output.scriptPubKey;
+    if (
+      !before ||
+      before.n !== output.n ||
+      before.scriptPubKey.hex === undefined ||
+      script.hex !== undefined ||
+      script.address !== undefined ||
+      script.addresses?.length ||
+      previousOutputsConflict(before, output, network)
+    )
+      return output;
+    return {
+      ...output,
+      scriptPubKey: {
+        ...before.scriptPubKey,
+        type:
+          script.type && script.type !== 'nonstandard'
+            ? script.type
+            : (before.scriptPubKey.type ?? script.type),
+      },
+    };
+  });
+  let status =
     !incoming.status || (incoming.status.kind === 'unknown' && previous.status?.kind !== 'unknown')
       ? (previous.status ?? incoming.status)
       : incoming.status;
-  return status !== incoming.status || vin.some((input, index) => input !== incoming.vin[index])
-    ? { ...incoming, vin, status }
+  if (
+    status?.kind === 'confirmed' &&
+    status.blockHeight === undefined &&
+    status.blockhash !== undefined &&
+    previous.status?.kind === 'confirmed' &&
+    previous.status.blockhash === status.blockhash &&
+    previous.status.blockHeight !== undefined
+  )
+    status = { ...status, blockHeight: previous.status.blockHeight };
+  return status !== incoming.status ||
+    vin.some((input, index) => input !== incoming.vin[index]) ||
+    vout.some((output, index) => output !== incoming.vout[index])
+    ? { ...incoming, vin, vout, status }
     : incoming;
 }

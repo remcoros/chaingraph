@@ -45,8 +45,17 @@ describe('native raw transaction decoding', () => {
 
   it('rejects malformed, trailing and oversized raw transaction data before publishing a decode', () => {
     const raw = fixture();
-    for (const data of [null, {}, 'f', 'zz', '00', raw.toHex() + '00', '00'.repeat(4_000_001)])
+    for (const data of [null, {}, 'f', 'zz', '00', raw.toHex() + '00'])
       expect(() => decodeRawTransaction(data)).toThrow();
+    expect(() => decodeRawTransaction('00'.repeat(4_000_001))).toThrow(
+      /oversized raw transaction hex/,
+    );
+  });
+
+  it('rejects an input count encoded with a non-minimal CompactSize prefix', () => {
+    const hex = fixture().toHex();
+    const noncanonical = `${hex.slice(0, 8)}fd0100${hex.slice(10)}`;
+    expect(() => decodeRawTransaction(noncanonical)).toThrow(/noncanonical/);
   });
 });
 
@@ -62,5 +71,7 @@ describe('script assembly inspection', () => {
       error: expect.stringMatching(/Malformed/),
     });
     expect(inspectScript('zz').error).toMatch(/Invalid/);
+    expect(inspectScript('bb').asm).toBe('OP_UNKNOWN(0xbb)');
+    expect(inspectScript('51bbac').asm).toBe('OP_1 OP_UNKNOWN(0xbb) OP_CHECKSIG');
   });
 });

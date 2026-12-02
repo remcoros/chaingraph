@@ -144,7 +144,7 @@ export function WalletRecordsPanel({
       <p className="small muted">
         {active === 'transactions'
           ? `${transactions.length} known transactions · newest first`
-          : 'Unspent at the last check · largest first'}
+          : 'Unspent at each address check · largest first'}
       </p>
       {!wallet.scanComplete && (
         <p className="small muted">Partial wallet scan. Lists cover discovered addresses.</p>
@@ -163,8 +163,8 @@ export function WalletRecordsPanel({
           )}
           {utxos && (
             <p className="small muted" title={formatLocalTimestamp(utxos.checkedAt)}>
-              Checked {utxos.checkedAddresses} / {utxos.totalAddresses} addresses ·{' '}
-              {formatLocalTimestamp(utxos.checkedAt) ?? 'Unknown time'}
+              Checked {utxos.checkedAddresses} / {utxos.totalAddresses} addresses · Oldest address
+              check {formatLocalTimestamp(utxos.checkedAt) ?? 'unknown'}
               {utxos.failed > 0 && ` · ${utxos.failed} failed; refresh to retry`}
             </p>
           )}
@@ -205,11 +205,15 @@ export function WalletRecordsPanel({
           const BlockTime = row.utxo ? TransactionBlockTime : TransactionBlockTimeWithFee;
           const annotation = workspace.annotations.entities[row.id];
           const identifier = row.utxo ? `${row.txid}:${row.utxo.vout}` : row.txid;
+          const checkedAt =
+            row.utxo && workspace.chainData.addressUtxos?.[row.utxo.address]?.checkedAt;
+          const checkTimeId = `wallet-utxo-check-${row.id}`;
           return (
             <button
               key={row.id}
               className={`wallet-record-row ${row.id === selectedId ? 'selected' : ''}`}
               aria-label={`Select ${row.utxo ? 'wallet UTXO' : 'wallet transaction'} ${identifier}`}
+              aria-describedby={row.utxo ? checkTimeId : undefined}
               aria-pressed={row.id === selectedId}
               disabled={busy || (!row.transaction && !canLoadChainData)}
               title={`${identifier}${annotation?.note ? `\n${annotation.note}` : ''}`}
@@ -245,9 +249,16 @@ export function WalletRecordsPanel({
                 )}
               </span>
               {row.utxo && (
-                <span className="mono muted" title={row.utxo.address}>
-                  <ResponsiveIdentifier value={row.utxo.address} />
-                </span>
+                <>
+                  <span className="mono muted" title={row.utxo.address}>
+                    <ResponsiveIdentifier value={row.utxo.address} />
+                  </span>
+                  <span id={checkTimeId} className="small muted">
+                    {checkedAt
+                      ? `Checked ${formatLocalTimestamp(checkedAt) ?? 'at an unknown time'}`
+                      : 'Check time unknown'}
+                  </span>
+                </>
               )}
             </button>
           );

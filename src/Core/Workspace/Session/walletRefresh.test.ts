@@ -145,7 +145,9 @@ describe('complete wallet refresh', () => {
     ).toHaveLength(100);
     controller.abort();
     await rejected;
-    expect(f.session.data.wallets.definitions[0].refreshedAt).toBeUndefined();
+    expect(
+      f.store.getUnlocked(f.session.data.id)!.data.wallets.definitions[0].refreshedAt,
+    ).toBeUndefined();
     expect(
       Object.keys(f.store.getUnlocked(f.session.data.id)!.data.chainData.addressUtxos!),
     ).toHaveLength(100);

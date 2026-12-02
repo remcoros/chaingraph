@@ -2,7 +2,7 @@ import type { ScanResult } from '../../../../../Core/Workspace/ConnectionScan/co
 import { scanContextPath } from '../../../../../Core/Workspace/ConnectionScan/records';
 import type { Workspace } from '../../../../../Core/Workspace/workspace';
 import { outpointReference } from '../../../../../Core/Workspace/entityReferences';
-import { addScanPath, prepareScanPath, type ScanPathWorkspace } from './connectionScanPath';
+import { addPreparedScanPath, prepareScanPath, type ScanPathWorkspace } from './connectionScanPath';
 
 import { ensureGraphMembership } from '../../../GraphState/graphMembership';
 import { indexPreviousOutputs, type PreviousOutputIndex } from '../../../../../Core/ChainData';
@@ -127,20 +127,8 @@ export function addScanPathAddition(
   prefixLength = result.path.length,
 ): Workspace {
   const prepared = prepareScanPathAddition(workspace, result, prefixLength);
-  if (prepared.blockedByConflict)
-    throw new Error('Path evidence conflicts. Choose a preceding verified prefix.');
-  if (prepared.missingTxids.length)
-    throw new Error('Path evidence is missing. Reload it before adding this path.');
   // Seed legacy membership before new transaction observations enter the workspace.
-  const initialized = ensureGraphMembership(workspace);
-  const added = prepared.creatorId
-    ? addScanPath(
-        initialized,
-        additionResult(result, result.path.slice(0, prefixLength), prepared.creatorId),
-      )
-    : addScanPath(initialized, result, prefixLength);
-  const context = prefixLength === result.path.length ? scanContextPath(result) : undefined;
-  return context ? addScanPath(added, context) : added;
+  return addPreparedScanPath(ensureGraphMembership(workspace), prepared);
 }
 
 function nodeResult(nodeId: string): ScanResult {
@@ -158,9 +146,10 @@ function nodeResult(nodeId: string): ScanResult {
 /** Selecting one path node adds only that node, with its required transaction proof. */
 export function prepareScanNodeAddition(workspace: Workspace, nodeId: string) {
   const prepared = prepareScanPath(workspace, nodeResult(nodeId));
-  if (nodeId.startsWith('tx:')) {
-    prepared.blockedByConflict ||= addedTransactionConflicts(workspace, nodeId.slice(3));
-  } else if (nodeId.startsWith('out:')) {
+  prepared.blockedByConflict ||= Object.keys(prepared.transactions).some((txid) =>
+    addedTransactionConflicts(workspace, txid),
+  );
+  if (nodeId.startsWith('out:')) {
     const [, txid, vout] = nodeId.split(':');
     const creator =
       workspace.chainData.transactions[txid] ?? workspace.connectionScans?.evidence[txid];
@@ -175,5 +164,5 @@ export function prepareScanNodeAddition(workspace: Workspace, nodeId: string) {
 export function addScanNodeAddition(workspace: Workspace, nodeId: string): Workspace {
   const prepared = prepareScanNodeAddition(workspace, nodeId);
   if (prepared.blockedByConflict) throw new Error('Node evidence conflicts.');
-  return addScanPath(ensureGraphMembership(workspace), nodeResult(nodeId));
+  return addPreparedScanPath(ensureGraphMembership(workspace), prepared);
 }

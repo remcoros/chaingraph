@@ -47,6 +47,7 @@
   opacity: 1;
 }
 .flow-node-indicator {
+  z-index: 1;
   font:
     500 11px/14px 'IBM Plex Mono',
     monospace;

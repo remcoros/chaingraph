@@ -107,6 +107,7 @@ export const createForceAdapter: GraphAdapterFactory = (element, events) => {
   let viewportWidth = 0;
   let viewportHeight = 0;
   let navigationInset = 0;
+  let contextInset = 0;
   let lastFraming: { nodeId?: string; preserveZoom?: boolean } | undefined;
   let settled = false;
   let earlyFitPending = false;
@@ -357,6 +358,7 @@ export const createForceAdapter: GraphAdapterFactory = (element, events) => {
       height: viewportHeight,
       padding: Math.max(fitPadding, Math.min(60, viewportHeight * 0.16)),
       topInset: navigationInset,
+      rightInset: contextInset,
       captions: new Map(
         nodes.flatMap((node) => {
           const resource = node.text ? textMaterials.get(node.text) : undefined;
@@ -381,6 +383,7 @@ export const createForceAdapter: GraphAdapterFactory = (element, events) => {
       graph.cameraPosition(pose.position, pose.target, transition);
       lastFraming = { nodeId: focusId, preserveZoom };
     }
+    return !!pose;
   };
   const tryEarlyFit = () => {
     if (dead || !earlyFitPending || earlyFitTicks > 0 || !needsFit || !visible) return;
@@ -456,7 +459,10 @@ export const createForceAdapter: GraphAdapterFactory = (element, events) => {
     // Keep a pending request while empty. Engine stop must not consume it.
     needsFit = true;
     pendingFocus = undefined;
-    if (visible && graph.graphData().nodes.length) frameNodes(graph.graphData().nodes, duration());
+    if (visible && graph.graphData().nodes.length) {
+      const applied = frameNodes(graph.graphData().nodes, duration());
+      if (applied && settled) needsFit = false;
+    }
     scheduleSnapshot();
   };
   const emitHover = () => {
@@ -703,12 +709,16 @@ export const createForceAdapter: GraphAdapterFactory = (element, events) => {
     dispose();
     throw error;
   }
-  function focus(id: string, options?: { preserveZoom?: boolean }, transition = duration()) {
+  function focus(
+    requestedId: string,
+    options?: { preserveZoom?: boolean },
+    transition = duration(),
+  ) {
     if (dead) return;
-    id = groupForMember.get(id) ?? id;
+    const id = groupForMember.get(requestedId) ?? requestedId;
     // An explicit request owns the next camera move even when its frame has not
     // arrived yet. Never substitute the origin for uninitialized coordinates.
-    pendingFocus = { id, preserveZoom: options?.preserveZoom };
+    pendingFocus = { id: requestedId, preserveZoom: options?.preserveZoom };
     needsFit = false;
     earlyFitPending = false;
     if (!visible) return;
@@ -733,7 +743,7 @@ export const createForceAdapter: GraphAdapterFactory = (element, events) => {
       graph.graphData().nodes.filter((item) => neighbors.has(item.id)),
       transition,
       target,
-      id,
+      requestedId,
       options?.preserveZoom,
     );
     scheduleSnapshot();
@@ -873,7 +883,7 @@ export const createForceAdapter: GraphAdapterFactory = (element, events) => {
       }
       if (pendingFocus) focus(pendingFocus.id, pendingFocus);
     },
-    resize(width, height, topInset = 0) {
+    resize(width, height, topInset = 0, rightInset = 0) {
       if (dead) return;
       visible = width > 0 && height > 0;
       if (!visible) return;
@@ -881,10 +891,14 @@ export const createForceAdapter: GraphAdapterFactory = (element, events) => {
       // Reserve at most 10% per side, including on narrow phone viewports.
       fitPadding = Math.min(40, width * 0.1, height * 0.1);
       const changed =
-        width !== viewportWidth || height !== viewportHeight || topInset !== navigationInset;
+        width !== viewportWidth ||
+        height !== viewportHeight ||
+        topInset !== navigationInset ||
+        rightInset !== contextInset;
       viewportWidth = width;
       viewportHeight = height;
       navigationInset = Number.isFinite(topInset) ? Math.max(0, topInset) : 0;
+      contextInset = Number.isFinite(rightInset) ? Math.max(0, rightInset) : 0;
       graph.width(width).height(height);
       halos.material.uniforms.viewportScale.value = height * graph.renderer().getPixelRatio();
       const previousFraming = lastFraming;
@@ -901,6 +915,9 @@ export const createForceAdapter: GraphAdapterFactory = (element, events) => {
       }
     },
     focus,
+    cancelFocus() {
+      pendingFocus = undefined;
+    },
     fit,
     dispose,
   };

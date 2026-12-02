@@ -14,7 +14,7 @@ stay grouped by their actual concept.
 
 ## Set up
 
-Node 24+, npm and a WebGL-capable browser.
+Use Node.js 24.15 or a newer 24.x release, or Node.js 26+. You also need npm and a WebGL-capable browser.
 
 ```sh
 npm ci

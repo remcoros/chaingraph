@@ -302,8 +302,7 @@ describe('connection search independent DAG oracle', () => {
               nodes[(index + 1) % nodes.length]!,
               nodes[(index + 3) % nodes.length]!,
             ].filter((node) => node !== source);
-            // All-added scope can include a hidden target. Every displayed
-            // eligible node remains a target, as in the real panel.
+            // Test traversal with a frozen target omitted from displayed nodes.
             const displayed = reversed ? [source, targets[0]!] : [source, ...targets];
             for (const maxHops of [2, 6]) {
               const expected = referenceConnections(

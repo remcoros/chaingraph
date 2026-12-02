@@ -6,6 +6,7 @@ import { CURRENT_WORKSPACE_VERSION, type Workspace } from '../../workspace';
 import {
   decryptWorkspace,
   encryptWorkspace,
+  MAX_ENCRYPTED_FILE_BYTES,
   type EncryptedEnvelope,
 } from '../Codec/encryptedEnvelope';
 import { decryptAndValidateWorkspace, validateAndEncryptWorkspace } from '../Codec/workspaceCodec';
@@ -105,6 +106,67 @@ describe('workspace format at persistence and import boundaries', () => {
     const restored = await decryptAndValidateWorkspace(saved, password);
     expect(restored.view.graphNodeIds).toEqual(buildGraph(current).nodes.map((node) => node.id));
     expect(legacy).toEqual(original);
+  });
+
+  it('opens a legacy backup with contradictory placement without losing its transactions', async () => {
+    const workspace = createWorkspace('Legacy placement fixture', 'mainnet');
+    const transactions = Object.fromEntries(
+      ['a', 'b', 'c'].map((digit) => {
+        const txid = digit.repeat(64);
+        return [
+          txid,
+          {
+            txid,
+            vin: [{ coinbase: '00' }],
+            vout: [{ n: 0, value: 1, scriptPubKey: { hex: '51' } }],
+          },
+        ];
+      }),
+    );
+    const placement = [
+      ['a'.repeat(64), 0],
+      ['b'.repeat(64), -1],
+      ['c'.repeat(64), 1],
+    ] as const;
+    const legacy = {
+      ...legacyWorkspace(workspace, 4),
+      transactions: Object.fromEntries(
+        placement.map(([txid, confirmations]) => [
+          txid,
+          { ...transactions[txid], blockHeight: 100, confirmations },
+        ]),
+      ),
+    };
+    const backup = legacyEnvelope(legacy);
+    const restored = await decryptAndValidateWorkspace(backup, password);
+    expect(restored.chainData.transactions).toEqual({
+      ...transactions,
+      ['c'.repeat(64)]: {
+        ...transactions['c'.repeat(64)],
+        status: { kind: 'confirmed', blockHeight: 100, confirmations: 1 },
+      },
+    });
+  });
+
+  it('reopens a saved output whose legacy witness report is resolved by a raw prevout', async () => {
+    const workspace = createWorkspace('Anchor backup fixture', 'mainnet');
+    const creator = 'a'.repeat(64),
+      spender = 'b'.repeat(64);
+    workspace.chainData.transactions = {
+      [creator]: {
+        txid: creator,
+        vin: [{ coinbase: '00' }],
+        vout: [{ n: 0, value: 1, scriptPubKey: { type: 'witness_unknown' } }],
+      },
+      [spender]: {
+        txid: spender,
+        vin: [{ txid: creator, vout: 0, prevout: { value: 1, scriptPubKey: { hex: '51024e73' } } }],
+        vout: [{ n: 0, value: 0.9, scriptPubKey: { hex: '51' } }],
+      },
+    };
+    const backup = await encryptWorkspace(workspace, password);
+    const restored = await decryptAndValidateWorkspace(backup, password);
+    expect(restored.chainData.transactions).toEqual(workspace.chainData.transactions);
   });
 
   it('unlocks a versionless v1 save without rewriting it, then checkpoints edits and exports v2', async () => {
@@ -283,5 +345,33 @@ describe('workspace format at persistence and import boundaries', () => {
     });
     expect(JSON.stringify(postMessage.mock.calls)).not.toContain(password);
     expect(JSON.stringify(postMessage.mock.calls)).not.toContain('private invalid version');
+    const invalidRecord = legacyEnvelope({
+      ...workspace,
+      chainData: {
+        ...workspace.chainData,
+        transactions: { 'private-fixture-key': true },
+      },
+    });
+    for (const [id, input, code] of [
+      ['invalid-record', invalidRecord, 'validation'],
+      ['truncated', new Blob(['{"private-fixture-key":']), 'invalid-envelope'],
+      [
+        'oversized',
+        new (class extends Blob {
+          override get size() {
+            return MAX_ENCRYPTED_FILE_BYTES + 1;
+          }
+        })(),
+        'encrypted-file-limit',
+      ],
+    ]) {
+      await handle({ data: { type: 'decrypt-workspace', id, input, password } } as MessageEvent);
+      expect(postMessage).toHaveBeenLastCalledWith({
+        type: 'workspace-operation-failed',
+        id,
+        code,
+      });
+    }
+    expect(JSON.stringify(postMessage.mock.calls)).not.toContain('private-fixture-key');
   });
 });

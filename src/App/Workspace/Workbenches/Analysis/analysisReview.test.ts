@@ -45,11 +45,9 @@ describe('Analysis review priority and faceted results', () => {
     const fees = analysisTools.find((tool) => tool.id === 'value-flow')!;
     const results = fees.run(w, undefined, { highFeeRate: 50 });
     expect(results.map((f) => findingReview(f).priority)).toEqual(['low', 'high', 'high']);
-    expect(
-      fees
-        .run(w, undefined, { highFeeRate: 101 })
-        .every((f) => findingReview(f).priority === 'low'),
-    ).toBe(true);
+    const higherThreshold = fees.run(w, undefined, { highFeeRate: 101 });
+    expect(higherThreshold.map(({ txids }) => txids)).toEqual(results.map(({ txids }) => txids));
+    expect(higherThreshold.map((f) => findingReview(f).priority)).toEqual(['low', 'low', 'low']);
     w.analysis.findings = results;
     expect(parseWorkspace(w).analysis.findings.map((f) => f.reviewRule)).toEqual([
       undefined,

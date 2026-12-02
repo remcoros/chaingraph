@@ -10,7 +10,10 @@ import { transactionStatus } from '../../../../Controls/Display/transactionStatu
 import { type AddressHistory } from '../Address/addressHistory';
 import { addressBalanceSats } from '../../../../../Core/ChainData/observations';
 import { paginateAddressHistorySections } from './addressHistorySections';
-import { formatLocalTimestamp } from '../../../../Controls/Display/transactionTime';
+import {
+  formatLocalTimestamp,
+  transactionBlockTime,
+} from '../../../../Controls/Display/transactionTime';
 import { transactionReference } from '../../../../../Core/Workspace/entityReferences';
 import type { Workspace } from '../../../../../Core/Workspace/workspace';
 import type {
@@ -24,6 +27,7 @@ export interface FlowPanelAddressViewProps {
   workspace: Workspace;
   selected?: GraphNode;
   disabledReason?: string;
+  operationInProgress?: boolean;
   renderMetadata?: (nodeId: string) => ReactNode;
   addressHistory?: AddressHistory;
   addressHistoryLoad?: {
@@ -42,6 +46,24 @@ export interface FlowPanelAddressViewProps {
 function checkedAtLabel(value?: string) {
   if (!value || !Number.isFinite(Date.parse(value))) return 'Not checked';
   return `Checked ${formatLocalTimestamp(value) ?? 'Unknown time'}`;
+}
+
+function AddressSectionCount({
+  count,
+  label,
+  onJump,
+}: {
+  count: number;
+  label: string;
+  onJump: () => void;
+}) {
+  return count ? (
+    <button type="button" className="text-button" onClick={onJump}>
+      {count} {label}
+    </button>
+  ) : (
+    <span>0 {label}</span>
+  );
 }
 
 function AddressHistorySection<T>({
@@ -150,6 +172,7 @@ export function FlowPanelAddressView({ panel }: { panel: FlowPanelAddressViewPro
     workspace,
     selected,
     disabledReason,
+    operationInProgress,
     renderMetadata,
     addressUtxos,
     addressHistoryLoad: loading,
@@ -262,6 +285,7 @@ export function FlowPanelAddressView({ panel }: { panel: FlowPanelAddressViewPro
         (canLoad && (history.source === 'loaded transactions' || !history.complete))));
   const renderUtxo = (utxo: AddressUtxoObservation['utxos'][number]) => {
     const transaction = workspace.chainData.transactions[utxo.txid];
+    const navigationBlocked = operationInProgress || (!transaction && !!disabledReason);
     const timestampTransaction =
       utxo.height > 0 &&
       transaction &&
@@ -273,49 +297,54 @@ export function FlowPanelAddressView({ panel }: { panel: FlowPanelAddressViewPro
           }
         : undefined;
     return (
-      <button
-        key={`${utxo.txid}:${utxo.vout}`}
-        type="button"
-        role="listitem"
-        className="address-history-row address-utxo-row"
-        disabled={!onOpenTransaction}
-        aria-label={`Open unspent output ${utxo.txid}:${utxo.vout}`}
-        title="Open this output's transaction in the graph"
-        onClick={() => onOpenTransaction?.(utxo.txid, utxo.height, utxo.vout)}
-      >
-        <span className="address-history-row-main">
-          <span className="address-history-row-identity">
-            <span className="address-history-row-title">
-              <Box size={13} className="address-history-row-transaction-icon" aria-hidden="true" />
-              <strong>
-                <ResponsiveIdentifier value={`${utxo.txid}:${utxo.vout}`} preferFull />
-              </strong>
-            </span>
-            <span className="address-history-row-body">
-              {utxo.height > 0 ? (
-                <span className="address-history-row-utxo-status">
-                  <span>#{utxo.height}</span>
-                  <span aria-hidden="true">·</span>
-                  {timestampTransaction ? (
-                    <TransactionTimestamp transaction={timestampTransaction} />
-                  ) : (
-                    <span>Timestamp not loaded</span>
-                  )}
-                </span>
-              ) : (
-                <span>{utxo.height === 0 ? 'Pending' : 'Status unknown'}</span>
-              )}
+      <div key={`${utxo.txid}:${utxo.vout}`} role="listitem">
+        <button
+          type="button"
+          className="address-history-row address-utxo-row"
+          disabled={navigationBlocked || !onOpenTransaction}
+          aria-label={`Open unspent output ${utxo.txid}:${utxo.vout}`}
+          title={navigationBlocked ? disabledReason : "Open this output's transaction in the graph"}
+          onClick={() => onOpenTransaction?.(utxo.txid, utxo.height, utxo.vout)}
+        >
+          <span className="address-history-row-main">
+            <span className="address-history-row-identity">
+              <span className="address-history-row-title">
+                <Box
+                  size={13}
+                  className="address-history-row-transaction-icon"
+                  aria-hidden="true"
+                />
+                <strong>
+                  <ResponsiveIdentifier value={`${utxo.txid}:${utxo.vout}`} preferFull />
+                </strong>
+              </span>
+              <span className="address-history-row-body">
+                {utxo.height > 0 ? (
+                  <span className="address-history-row-utxo-status">
+                    <span>#{utxo.height}</span>
+                    <span aria-hidden="true">·</span>
+                    {transactionBlockTime(timestampTransaction) ? (
+                      <TransactionTimestamp transaction={timestampTransaction} />
+                    ) : (
+                      <span>Timestamp not loaded</span>
+                    )}
+                  </span>
+                ) : (
+                  <span>{utxo.height === 0 ? 'Pending' : 'Status unknown'}</span>
+                )}
+              </span>
             </span>
           </span>
-        </span>
-        <span className="address-history-row-amounts">
-          <Amount value={utxo.valueSats} />
-        </span>
-      </button>
+          <span className="address-history-row-amounts">
+            <Amount value={utxo.valueSats} />
+          </span>
+        </button>
+      </div>
     );
   };
   const renderHistoryEntry = (entry: AddressHistory['entries'][number]) => {
     const transactionNodeId = transactionReference(entry.txid);
+    const navigationBlocked = operationInProgress || (!entry.transaction && !!disabledReason);
     const annotation = workspace.annotations.entities[transactionNodeId];
     const metadata = renderMetadata?.(transactionNodeId);
     const observedStatus = entry.transaction ? transactionStatus(entry.transaction) : undefined;
@@ -328,99 +357,103 @@ export function FlowPanelAddressView({ panel }: { panel: FlowPanelAddressViewPro
             ? `#${entry.height}`
             : 'Status unknown';
     return (
-      <button
-        key={entry.txid}
-        type="button"
-        role="listitem"
-        className={`address-history-row${entry.onGraph && !entry.hidden ? ' is-on-graph' : ''}`}
-        disabled={(!entry.transaction && !!disabledReason) || !onOpenTransaction}
-        aria-label={`${entry.transaction ? 'Open' : 'Load'} transaction ${entry.txid}`}
-        title={
-          !entry.transaction && disabledReason
-            ? disabledReason
-            : entry.hidden
-              ? 'Open transaction and show it in the graph'
-              : entry.onGraph
-                ? 'Open transaction in the graph'
-                : 'Add transaction to the graph and open it'
-        }
-        onClick={() => onOpenTransaction?.(entry.txid, entry.height)}
-      >
-        <span className="address-history-row-main">
-          <span className="address-history-row-identity">
-            <span className="address-history-row-title">
-              <Box size={13} className="address-history-row-transaction-icon" aria-hidden="true" />
-              {annotation?.icon && (
-                <span
-                  className="address-history-row-annotation-icon"
-                  role="img"
-                  aria-label={`Annotation icon: ${annotation.icon}`}
-                >
-                  {annotation.icon}
+      <div key={entry.txid} role="listitem">
+        <button
+          type="button"
+          className={`address-history-row${entry.onGraph && !entry.hidden ? ' is-on-graph' : ''}`}
+          disabled={navigationBlocked || !onOpenTransaction}
+          aria-label={`${entry.transaction ? 'Open' : 'Load'} transaction ${entry.txid}`}
+          title={
+            navigationBlocked
+              ? disabledReason
+              : entry.hidden
+                ? 'Open transaction and show it in the graph'
+                : entry.onGraph
+                  ? 'Open transaction in the graph'
+                  : 'Add transaction to the graph and open it'
+          }
+          onClick={() => onOpenTransaction?.(entry.txid, entry.height)}
+        >
+          <span className="address-history-row-main">
+            <span className="address-history-row-identity">
+              <span className="address-history-row-title">
+                <Box
+                  size={13}
+                  className="address-history-row-transaction-icon"
+                  aria-hidden="true"
+                />
+                {annotation?.icon && (
+                  <span
+                    className="address-history-row-annotation-icon"
+                    role="img"
+                    aria-label={`Annotation icon: ${annotation.icon}`}
+                  >
+                    {annotation.icon}
+                  </span>
+                )}
+                {annotation?.bookmarked && (
+                  <Bookmark
+                    size={13}
+                    className="address-history-row-bookmark-icon"
+                    aria-label="Bookmarked"
+                  />
+                )}
+                <strong>
+                  <ResponsiveIdentifier value={entry.txid} preferFull />
+                </strong>
+              </span>
+              {(annotation?.label || metadata) && (
+                <span className="address-history-row-body">
+                  {annotation?.label && (
+                    <span className="address-history-row-label">{annotation.label}</span>
+                  )}
+                  {metadata}
                 </span>
               )}
-              {annotation?.bookmarked && (
-                <Bookmark
-                  size={13}
-                  className="address-history-row-bookmark-icon"
-                  aria-label="Bookmarked"
-                />
-              )}
-              <strong>
-                <ResponsiveIdentifier value={entry.txid} preferFull />
-              </strong>
             </span>
-            {(annotation?.label || metadata) && (
-              <span className="address-history-row-body">
-                {annotation?.label && (
-                  <span className="address-history-row-label">{annotation.label}</span>
+          </span>
+          <span className="address-history-row-direction">
+            {entry.mempool ? (
+              <span>Pending</span>
+            ) : entry.height !== undefined && entry.height > 0 ? (
+              <span className="address-history-row-utxo-status">
+                <span>#{entry.height}</span>
+                <span aria-hidden="true">·</span>
+                {transactionBlockTime(entry.transaction) ? (
+                  <TransactionTimestampWithFee
+                    transaction={entry.transaction}
+                    workspace={workspace}
+                  />
+                ) : (
+                  <span>Timestamp not loaded</span>
                 )}
-                {metadata}
+              </span>
+            ) : (
+              <span>{status}</span>
+            )}
+          </span>
+          <span className="address-history-row-detail">
+            {entry.transaction && (
+              <span>
+                {entry.transaction.vin.length} in / {entry.transaction.vout.length} out
               </span>
             )}
           </span>
-        </span>
-        <span className="address-history-row-direction">
-          {entry.height !== undefined && entry.height > 0 ? (
-            <span className="address-history-row-utxo-status">
-              <span>#{entry.height}</span>
-              <span aria-hidden="true">·</span>
-              {entry.transaction ? (
-                <TransactionTimestampWithFee
-                  transaction={entry.transaction}
-                  workspace={workspace}
-                />
-              ) : (
-                <span>Timestamp not loaded</span>
-              )}
-            </span>
-          ) : entry.mempool ? (
-            <span>Pending</span>
-          ) : (
-            <span>{status}</span>
-          )}
-        </span>
-        <span className="address-history-row-detail">
-          {entry.transaction && (
-            <span>
-              {entry.transaction.vin.length} in / {entry.transaction.vout.length} out
-            </span>
-          )}
-        </span>
-        <span className="address-history-row-amounts">
-          {entry.receivedSats !== undefined && (
-            <span>
-              + <Amount value={entry.receivedSats} />
-            </span>
-          )}
-          {entry.spentSats !== undefined && (
-            <span>
-              - <Amount value={entry.spentSats} />
-            </span>
-          )}
-          {!entry.transaction && <span>Load details</span>}
-        </span>
-      </button>
+          <span className="address-history-row-amounts">
+            {entry.receivedSats !== undefined && (
+              <span>
+                + <Amount value={entry.receivedSats} />
+              </span>
+            )}
+            {entry.spentSats !== undefined && (
+              <span>
+                - <Amount value={entry.spentSats} />
+              </span>
+            )}
+            {!entry.transaction && <span>Load details</span>}
+          </span>
+        </button>
+      </div>
     );
   };
   return (
@@ -428,11 +461,10 @@ export function FlowPanelAddressView({ panel }: { panel: FlowPanelAddressViewPro
       <div className="address-history-view" aria-label="Address history">
         <div className="address-history-sticky">
           <div className="address-history-header">
-            <div className="address-history-tabs" role="tablist" aria-label="Address details">
+            <div className="address-history-tabs" role="group" aria-label="Address details">
               <button
                 type="button"
-                role="tab"
-                aria-selected={tab === 'transactions'}
+                aria-pressed={tab === 'transactions'}
                 className={tab === 'transactions' ? 'active' : undefined}
                 onClick={() => setTab('transactions')}
               >
@@ -440,8 +472,7 @@ export function FlowPanelAddressView({ panel }: { panel: FlowPanelAddressViewPro
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={tab === 'utxos'}
+                aria-pressed={tab === 'utxos'}
                 className={tab === 'utxos' ? 'active' : undefined}
                 onClick={() => {
                   setTab('utxos');
@@ -537,23 +568,19 @@ export function FlowPanelAddressView({ panel }: { panel: FlowPanelAddressViewPro
           )}
           {tab === 'transactions' && history.entries.length > 0 && (
             <div className="address-history-section-summary" aria-live="polite">
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => jumpToTransactionSection('pending')}
-              >
-                {pendingTransactions.length} pending
-              </button>
+              <AddressSectionCount
+                count={pendingTransactions.length}
+                label="pending"
+                onJump={() => jumpToTransactionSection('pending')}
+              />
               <span className="address-history-section-summary-separator" aria-hidden="true">
                 |
               </span>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => jumpToTransactionSection('confirmed')}
-              >
-                {confirmedTransactions.length} confirmed
-              </button>
+              <AddressSectionCount
+                count={confirmedTransactions.length}
+                label="confirmed"
+                onJump={() => jumpToTransactionSection('confirmed')}
+              />
               {!!unknownTransactions.length && (
                 <>
                   <span className="address-history-section-summary-separator" aria-hidden="true">
@@ -572,23 +599,19 @@ export function FlowPanelAddressView({ panel }: { panel: FlowPanelAddressViewPro
           )}
           {tab === 'utxos' && addressUtxos && (
             <div className="address-history-section-summary" aria-live="polite">
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => jumpToUtxoSection('pending')}
-              >
-                {pendingUtxos.length} pending
-              </button>
+              <AddressSectionCount
+                count={pendingUtxos.length}
+                label="pending"
+                onJump={() => jumpToUtxoSection('pending')}
+              />
               <span className="address-history-section-summary-separator" aria-hidden="true">
                 |
               </span>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => jumpToUtxoSection('confirmed')}
-              >
-                {confirmedUtxos.length} confirmed
-              </button>
+              <AddressSectionCount
+                count={confirmedUtxos.length}
+                label="confirmed"
+                onJump={() => jumpToUtxoSection('confirmed')}
+              />
               {unknownUtxos.length > 0 && (
                 <>
                   <span className="address-history-section-summary-separator" aria-hidden="true">

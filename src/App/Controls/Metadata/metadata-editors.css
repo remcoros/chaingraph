@@ -135,7 +135,6 @@
   gap: 2px;
   max-height: 240px;
   overflow: auto;
-  overscroll-behavior: contain;
 }
 .metadata-tag-editor .metadata-tag-options {
   max-height: 210px;
@@ -157,6 +156,9 @@
 .metadata-tag-option:hover {
   background: var(--color-raised);
 }
+.metadata-tag-option:focus-visible {
+  outline-offset: -2px;
+}
 .metadata-tag-option.has-assignment {
   border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-rule));
   background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface));
@@ -177,6 +179,7 @@
   flex-direction: column;
   gap: 3px;
   font-size: 12px;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 .metadata-tag-name small {
@@ -190,7 +193,12 @@
   .metadata-tag-option {
     min-height: max(36px, var(--control-height-compact));
   }
-  .metadata-colors button {
+}
+@media (max-width: 420px), (pointer: coarse) {
+  .metadata-editor .metadata-colors button,
+  .tags-panel .metadata-colors button,
+  .metadata-tag-editor .metadata-editor-heading .icon-button {
     width: max(36px, var(--control-height-compact));
+    min-height: max(36px, var(--control-height-compact));
   }
 }

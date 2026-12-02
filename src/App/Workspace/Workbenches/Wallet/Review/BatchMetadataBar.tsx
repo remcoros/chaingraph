@@ -80,12 +80,11 @@ function MetadataBar({
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const scopeKey = `${workspace.id}:${ids.join('|')}`;
   const [previousScopeKey, setPreviousScopeKey] = useState(scopeKey);
-  const iconDisabled = disabled && openState === 'icon';
-  const open = active && previousScopeKey === scopeKey && !iconDisabled ? openState : undefined;
+  const open = active && previousScopeKey === scopeKey && !disabled ? openState : undefined;
   if (previousScopeKey !== scopeKey) {
     setPreviousScopeKey(scopeKey);
     if (openState !== undefined) setOpen(undefined);
-  } else if ((!active || iconDisabled) && openState !== undefined) {
+  } else if ((!active || disabled) && openState !== undefined) {
     setOpen(undefined);
   }
   if (!active || !ids.length) return null;
@@ -117,6 +116,7 @@ function MetadataBar({
                 ids={ids}
                 onClose={() => setOpen(undefined)}
                 onApply={(summary, update) => {
+                  if (disabled) return;
                   onChange(update);
                   onNotice(summary);
                 }}
@@ -144,6 +144,7 @@ function MetadataBar({
                 ids={ids}
                 onClose={() => setOpen(undefined)}
                 onApply={(summary, update) => {
+                  if (disabled) return;
                   onChange(update);
                   onNotice(summary);
                 }}
@@ -161,6 +162,7 @@ function MetadataBar({
             disabled={disabled}
             fieldLabel="Set icon"
             onChange={(icon) => {
+              if (disabled) return;
               const plan = planBatchIcon(workspace, ids, replaceIcons);
               if (!plan.targets.length) {
                 onNotice(

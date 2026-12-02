@@ -58,6 +58,7 @@ function setup(limit = 20) {
       transactions: { [creator.txid]: creator },
       scope: new TransactionFetchScope('testnet4'),
       signal: controller.signal,
+      allowNetwork: true,
       loadedSpenders: () => [],
     },
     transport,

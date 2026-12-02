@@ -12,6 +12,7 @@ import { loadAncestors } from './ancestry';
 import { traceSourceExists } from '../../../GraphState/traceSource';
 import type { useAddressEvidence } from '../Address/useAddressEvidence';
 import type { GraphLookupState } from './useGraphLookupState';
+import { MAX_SCAN_TRANSACTIONS } from '../../../../../Core/ChainData/api';
 
 interface Inputs {
   core: WorkspaceCore;
@@ -63,17 +64,21 @@ export function useGraphLookup({
           'Cannot add this reference: it is not loaded in this workspace and live lookup is unavailable.',
         );
       if (existing && !existing.startsWith('addr:')) {
-        recordTransactions(activeWorkspace.id, [], { promotionIds: [existing.split(':')[1]] });
-        reveal(existing);
-        if (!canLoadChainData || !prefetchDepth) {
-          state.clear();
-          completed = true;
-          return;
+        const [kind, id, index] = existing.split(':');
+        const hasOutput = activeWorkspace.chainData.transactions[id]?.vout.some(
+          (output) => output.n === Number(index),
+        );
+        if (!canLoadChainData || kind !== 'out' || hasOutput) {
+          recordTransactions(activeWorkspace.id, [], { promotionIds: [id] });
+          reveal(existing);
+          if (!canLoadChainData || !prefetchDepth) {
+            completed = true;
+            return;
+          }
         }
       }
       if (!/^[0-9a-f]{64}(:\d+)?$/i.test(text)) {
         reveal(addressReference(text));
-        state.clear();
         if (canLoadChainData) addressEvidence.startAddressHistoryLoad(text);
         completed = true;
         return;
@@ -110,6 +115,7 @@ export function useGraphLookup({
               getTransaction(transactionId, lookupSignal, 'background'),
             signal,
             onProgress: setOperation,
+            maxDownloads: MAX_SCAN_TRANSACTIONS - (cached ? 0 : 1),
           },
         );
         signal.throwIfAborted();
@@ -123,7 +129,6 @@ export function useGraphLookup({
         )
           setNotice(ancestryNotice(result));
       }
-      state.clear();
       completed = true;
     });
     return completed;

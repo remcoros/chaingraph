@@ -115,6 +115,14 @@ describe('shipped BIP329 files with the public wallet example', () => {
   );
   it('shows physical-line recovery, conflicts and length/clear choices in the review fixture', async () => {
     const workspace = await createTemplateWorkspace('mainnet-public-wallet');
+    const clearId = 'tx:05de8fc4cc4038e33c09606890f88e3e8e3b4b1941c03b131c273226e2aac8a0';
+    const recoveredId = 'tx:c9fe41e18ba7f97e413a63e0ca1a8ed3bf550670a70417de8851ba5c0f530e5d';
+    workspace.annotations.entities[clearId] = {
+      label: 'Keep until cleared',
+      note: 'Retained note',
+      icon: '',
+      bookmarked: false,
+    };
     const inspection = inspectLabels(await fixture('review-cases'), workspace.network);
     expect(inspection.issues.find((issue) => issue.reason === 'malformed')?.line).toBe(10);
     expect(inspection.issues.some((issue) => issue.reason === 'wrong-network')).toBe(true);
@@ -126,6 +134,8 @@ describe('shipped BIP329 files with the public wallet example', () => {
     expect(plan.issues.filter((issue) => issue.reason === 'conflict')).toHaveLength(2);
     expect(plan.issues.some((issue) => issue.reason === 'length')).toBe(true);
     expect(plan.next.annotations.entities[`addr:${address}`].label).toHaveLength(255);
+    expect(plan.next.annotations.entities[clearId].label).toBe('Keep until cleared');
+    expect(plan.next.annotations.entities[recoveredId].label).toBe('Recoverable valid record');
     expect(plan.unmatched).toBe(1);
     const reviewed = planLabelImport(workspace, inspection, {
       ...options,
@@ -135,6 +145,10 @@ describe('shipped BIP329 files with the public wallet example', () => {
     });
     expect(reviewed.next.annotations.entities[`out:${funding}:0`].label).toHaveLength(255);
     expect(reviewed.next.annotations.entities[`tx:${funding}`].label).toBe('Conflict A');
+    expect(reviewed.next.annotations.entities[clearId]).toMatchObject({
+      label: '',
+      note: 'Retained note',
+    });
     expect(parseWorkspace(applyLabelImport(workspace, reviewed))).toEqual(reviewed.next);
     const scoped = planLabelImport(workspace, inspection, {
       ...options,

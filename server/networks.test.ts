@@ -5,7 +5,10 @@ import { createApp } from './app';
 import { loadConfig, loadNetworkConfig, type Network } from './config';
 
 const queryHash = 'a'.repeat(64);
-const genesis = { mainnet: 'c'.repeat(64), testnet4: 'd'.repeat(64) };
+const genesis = {
+  mainnet: '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f',
+  testnet4: '00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043',
+};
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
@@ -189,6 +192,27 @@ describe('simultaneous network routing and isolation', () => {
       both.mainnet.coreCalls.filter((call) => call.method === 'gettxspendingprevout'),
     ).toHaveLength(1);
     expect((await both.rpc('testnet4', 'core', 'gettxspendingprevout', params)).status).toBe(200);
+  });
+  it('can use an opted-in index after a chain check could not enter the Core queue', async () => {
+    const f = await fixture(true, ['mainnet']);
+    f.mainnet.state.stallCore = true;
+    const controller = new AbortController();
+    const held = f.rpc('mainnet', 'core', 'getrawtransaction', [queryHash], controller.signal);
+    const aborted = expect(held).rejects.toThrow();
+    await vi.waitFor(() => expect(f.mainnet.coreCalls).toHaveLength(1));
+    const params = [
+      [{ txid: queryHash, vout: 0 }],
+      { mempool_only: false, return_spending_tx: false },
+    ];
+    const busy = await f.rpc('mainnet', 'core', 'gettxspendingprevout', params);
+    expect(busy.status).toBe(503);
+    expect(await busy.json()).toMatchObject({ code: 'core_spender_unavailable' });
+    controller.abort();
+    await aborted;
+    await vi.waitFor(() => expect(f.mainnet.coreSockets.size).toBe(0));
+    f.mainnet.state.stallCore = false;
+    const next = await f.rpc('mainnet', 'core', 'gettxspendingprevout', params);
+    expect(await next.json()).toEqual({ result: params[0] });
   });
   it('routes identical transaction IDs, script hashes and subscription requests to independent pairs', async () => {
     const f = await fixture();

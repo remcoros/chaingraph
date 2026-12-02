@@ -680,7 +680,13 @@ describe('goal dispositions and evidence', () => {
     const review = build(workspace);
     const activity = goal(review, 'activity-context');
     const coin = goal(review, 'coin-context');
-    const saved = applyReviewDecisions(workspace, wallet, [activity, coin], 'later');
+    const receiptActivity = goal(review, 'activity-context', id(1));
+    const saved = applyReviewDecisions(
+      workspace,
+      wallet,
+      [activity, coin, receiptActivity],
+      'later',
+    );
     const routine = fixture({
       wallets: saved.wallets,
       chainData: {
@@ -715,7 +721,10 @@ describe('goal dispositions and evidence', () => {
     expect(
       goal(build(changed, [{ ...utxo, valueSats: 50_000_000 }]), 'activity-context').changed,
     ).toBe(true);
-    expect(goal(build(changed), 'activity-context', id(1)).changed).toBe(false);
+    expect(goal(build(changed), 'activity-context', id(1))).toMatchObject({
+      status: 'later',
+      changed: false,
+    });
   });
 
   it('keeps sent human labels, notes and incorrectly assigned received relationships from identifying change origin', () => {

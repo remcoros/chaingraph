@@ -7,8 +7,7 @@ import {
   type Network,
 } from '../Bitcoin';
 import type { Transaction } from './transaction';
-
-const MAX_MONEY = 21_000_000;
+import { MAX_MONEY_BTC } from '../Bitcoin/amount';
 
 const txid = z.string().regex(/^[0-9a-f]{64}$/);
 const text = z.string().max(10000);
@@ -16,7 +15,7 @@ const uint32 = z.number().int().min(0).max(0xffffffff);
 const valueSchema = z
   .number()
   .min(0)
-  .max(MAX_MONEY)
+  .max(MAX_MONEY_BTC)
   .refine(
     // Check decimal precision before multiplying: large valid BTC values can
     // acquire a fractional binary rounding residue when scaled to satoshis.
@@ -66,14 +65,17 @@ const outputSchema = outputDetailsSchema.extend({
   n: uint32,
 });
 
-const transactionStatusSchema = z
-  .object({
+export const transactionPlacementSchema = z.object({
+  confirmations: z.number().int().min(-0x7fffffff).max(0x7fffffff).optional(),
+  blocktime: uint32.optional(),
+  time: uint32.optional(),
+  blockhash: txid.optional(),
+});
+
+const transactionStatusSchema = transactionPlacementSchema
+  .extend({
     kind: z.enum(['confirmed', 'mempool', 'inactive', 'unknown']),
-    confirmations: z.number().int().min(-0x7fffffff).max(0x7fffffff).optional(),
     blockHeight: z.number().int().min(0).max(0x7fffffff).optional(),
-    blocktime: uint32.optional(),
-    time: uint32.optional(),
-    blockhash: txid.optional(),
     observation: z
       .object({
         source: z.enum(['core', 'electrum']),
@@ -107,7 +109,6 @@ const transactionStatusSchema = z
     const inactive = (transaction.confirmations ?? 0) < 0;
     if (
       (transaction.kind === 'confirmed') !== confirmed ||
-      (transaction.kind === 'inactive' && confirmed) ||
       (inactive && transaction.kind !== 'inactive')
     )
       context.addIssue({

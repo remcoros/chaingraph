@@ -10,7 +10,7 @@ import {
 import type { GraphData, GraphNode } from '../../../GraphState/types';
 
 import { listTagsForNode } from '../../../../../Core/Workspace/Annotations/tagMembership';
-import { tagNodeIds, tagsFromLabels } from '../../../Annotations/tagProjection';
+import { buildTagIndex, tagsFromLabels } from '../../../Annotations/tagProjection';
 
 import {
   EntityTagEditor,
@@ -553,7 +553,15 @@ export default function TagsPanel({
       returnFocus.current = null;
     }
   }, [editing, creating]);
-  const tags = workspace.annotations.tags ?? [];
+  const savedTags = workspace.annotations.tags;
+  const tags = savedTags ?? [];
+  const loadedTagCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!savedTags?.length) return counts;
+    for (const assigned of buildTagIndex({ annotations: { tags: savedTags } }, graph).values())
+      for (const tag of assigned) counts.set(tag.id, (counts.get(tag.id) ?? 0) + 1);
+    return counts;
+  }, [graph, savedTags]);
   const visibleTags = tags.filter(
     (tag) =>
       tag.id === editing ||
@@ -716,7 +724,7 @@ export default function TagsPanel({
       </details>
       <div className="tag-list">
         {visibleTags.map((tag) => {
-          const ids = tagNodeIds(tag, graph);
+          const loadedCount = loadedTagCounts.get(tag.id) ?? 0;
           const members = new Set(tag.nodeIds);
           const assigned = targetIds.length > 0 && targetIds.every((id) => members.has(id));
           return (
@@ -761,11 +769,11 @@ export default function TagsPanel({
                 <>
                   {tag.description && <TagDescription description={tag.description} />}
                   <p className="tag-count">
-                    {ids.length} loaded {ids.length === 1 ? 'entity' : 'entities'}
+                    {loadedCount} loaded {loadedCount === 1 ? 'entity' : 'entities'}
                   </p>
                   <div className="tag-card-actions">
                     <button
-                      disabled={!ids.length}
+                      disabled={loadedCount === 0}
                       title="Show on graph"
                       onClick={() => onShow(tag)}
                     >

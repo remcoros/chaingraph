@@ -64,17 +64,19 @@ export function AnchoredPopover({
   // A trigger low in the viewport, such as the floating selection toolbar, opens
   // upward so its actions stay reachable instead of being clipped off-screen.
   const openUp = rect.top - viewport.top > viewport.height * 0.55;
+  const visibleBottom = viewport.top + viewport.height - 12;
+  const upwardEdge = Math.min(rect.top - 6, visibleBottom);
   const position = openUp
     ? {
-        bottom: Math.max(12, window.innerHeight - rect.top + 6),
-        maxHeight: Math.max(160, rect.top - viewport.top - 18),
+        bottom: window.innerHeight - upwardEdge,
+        maxHeight: Math.max(0, upwardEdge - viewport.top - 12),
       }
     : (() => {
         const top = Math.max(
           viewport.top + 12,
           Math.min(rect.bottom + 6, viewport.top + viewport.height - 220),
         );
-        return { top, maxHeight: viewport.top + viewport.height - top - 12 };
+        return { top, maxHeight: Math.max(0, visibleBottom - top) };
       })();
   return createPortal(
     <div

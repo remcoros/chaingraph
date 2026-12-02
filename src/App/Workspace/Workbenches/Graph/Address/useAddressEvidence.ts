@@ -65,11 +65,19 @@ export function useAddressEvidence({
     const workspaceId = activeWorkspace?.id;
     const jobs = addressHistoryJobsRef.current;
     return () => {
+      const cancelledKeys: string[] = [];
       for (const [key, job] of jobs) {
         if (job.workspaceId !== workspaceId) continue;
         job.controller.abort();
         jobs.delete(key);
+        cancelledKeys.push(key);
       }
+      if (cancelledKeys.length)
+        setAddressHistoryLoads((loads) => {
+          const next = { ...loads };
+          for (const key of cancelledKeys) delete next[key];
+          return next;
+        });
     };
   }, [activeWorkspace?.id, addressHistoryJobsRef]);
   const addressHistoryNetwork = activeWorkspace?.network;
@@ -207,8 +215,7 @@ export function useAddressEvidence({
         };
         const balancePromise = needsBalance
           ? getAddressBalance(address, controller.signal).catch(() => {
-              controller.signal.throwIfAborted();
-              balanceFailed = true;
+              if (!controller.signal.aborted) balanceFailed = true;
               return undefined;
             })
           : Promise.resolve(undefined);
@@ -261,6 +268,7 @@ export function useAddressEvidence({
           reportHistoryFailure(error);
         }
       })().finally(() => {
+        if (addressHistoryJobsRef.current.get(key)?.controller !== controller) return;
         addressHistoryJobsRef.current.delete(key);
         if (!failed)
           setAddressHistoryLoads((loads) => {

@@ -64,17 +64,23 @@ function TransactionTimeFrame({
   return (
     <span className={`transaction-block-time${className}`}>
       {status}
-      {time && statusSeparator}
       {time && (
-        <time
-          dateTime={time.iso}
-          title={`Block timestamp: ${time.exact}. Not the exact payment time.`}
-        >
-          {time.compact}
-        </time>
+        <span className="transaction-block-time-part">
+          {statusSeparator}
+          <time
+            dateTime={time.iso}
+            title={`Block timestamp: ${time.exact}. Not the exact payment time.`}
+          >
+            {time.compact}
+          </time>
+        </span>
       )}
-      {time && fee && <TransactionMetadataSeparator />}
-      {time && fee}
+      {time && fee && (
+        <span className="transaction-block-time-part">
+          <TransactionMetadataSeparator />
+          {fee}
+        </span>
+      )}
     </span>
   );
 }

@@ -22,6 +22,13 @@ variable "PUBLISH" {
   default = "false"
 }
 
+function "image_output" {
+  params = [push]
+  result = [
+    "type=image,oci-mediatypes=true,compression=gzip,compression-level=6,rewrite-timestamp=true,compatibility-version=20,push=${push},push-by-digest=true,name-canonical=true",
+  ]
+}
+
 target "_image" {
   context    = "."
   dockerfile = "Dockerfile"
@@ -30,19 +37,19 @@ target "_image" {
     VCS_REF                = VCS_REF
     SOURCE_DATE_EPOCH      = SOURCE_DATE_EPOCH
   }
-  tags = ["${IMAGE}:${VERSION}"]
-  output = [
-    "type=image,oci-mediatypes=true,compression=gzip,compression-level=6,rewrite-timestamp=true,compatibility-version=20,push=${PUBLISH},push-by-digest=true,name-canonical=true",
-  ]
   attest = ["type=provenance,disabled=true"]
 }
 
 target "release-platform" {
   inherits  = ["_image"]
   platforms = [BAKE_LOCAL_PLATFORM]
+  tags      = [IMAGE]
+  output    = image_output(PUBLISH)
 }
 
 target "reproduce" {
   inherits  = ["_image"]
   platforms = [BAKE_LOCAL_PLATFORM]
+  tags      = ["${IMAGE}:${VERSION}"]
+  output    = image_output("false")
 }

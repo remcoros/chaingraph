@@ -36,7 +36,14 @@ const transaction: Transaction = {
 };
 
 describe('WalletInspector', () => {
-  it('counts script-only receipts while excluding spoofed decoded addresses', () => {
+  it.each([
+    { name: 'script-only receipt', output: transaction.vout[0], count: '1' },
+    {
+      name: 'conflicting address claim',
+      output: { n: 0, value: 1, scriptPubKey: { hex: '51', address } },
+      count: '0',
+    },
+  ])('counts received outputs using exact script evidence ($name)', ({ output, count }) => {
     const workspace = {
       ...createWorkspace('Evidence', 'mainnet'),
       wallets: { ...createWorkspace('Evidence', 'mainnet').wallets, definitions: [wallet] },
@@ -45,7 +52,7 @@ describe('WalletInspector', () => {
         transactions: {
           [txid]: {
             ...transaction,
-            vout: [transaction.vout[0], { n: 1, value: 1, scriptPubKey: { hex: '51', address } }],
+            vout: [output],
           },
         },
       },
@@ -61,6 +68,6 @@ describe('WalletInspector', () => {
         onRemove() {},
       }),
     );
-    expect(html.match(/Loaded received outputs[\s\S]*?<\/dt><dd>(\d+)<\/dd>/)?.[1]).toBe('1');
+    expect(html.match(/Loaded received outputs[\s\S]*?<\/dt><dd>(\d+)<\/dd>/)?.[1]).toBe(count);
   });
 });

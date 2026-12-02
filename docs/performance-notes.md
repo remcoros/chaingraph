@@ -41,7 +41,9 @@ continuation queue prioritized on the next check. Unchanged confirmed records
 are not re-fetched: retrieval is triggered by missing transactions, non-positive
 confirmations, unconfirmed history or changed history heights. Quiet checks keep
 transaction and address evidence identity so analysis results stay valid. The
-activity queue caps at 10,000 recent IDs. A record that disappears from all
+continuation queue keeps previously queued IDs first. If more than 10,000 IDs
+would remain after a batch, refresh stops and asks for smaller scan bounds. A
+record that disappears from all
 refreshed histories is reported, not deleted, since replacement, eviction and
 reorganization are indistinguishable from the client.
 

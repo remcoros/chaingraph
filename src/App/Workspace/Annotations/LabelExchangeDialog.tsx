@@ -297,17 +297,20 @@ function ImportSettings({
               <label className="label-setting-row">
                 <span>Source account / origin</span>
                 <select
-                  value={options.origin ?? '*'}
+                  value={options.origin === undefined ? 'all' : `origin:${options.origin}`}
                   onChange={(event) =>
                     onChange({
-                      origin: event.target.value === '*' ? undefined : event.target.value,
+                      origin:
+                        event.target.value === 'all'
+                          ? undefined
+                          : event.target.value.slice('origin:'.length),
                     })
                   }
                 >
-                  <option value="*">All accounts</option>
-                  <option value="">Records without origin</option>
+                  <option value="all">All accounts</option>
+                  <option value="origin:">Records without origin</option>
                   {origins.map((origin) => (
-                    <option key={origin} value={origin}>
+                    <option key={origin} value={`origin:${origin}`}>
                       {originOption(origin)}
                     </option>
                   ))}

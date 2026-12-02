@@ -13,6 +13,7 @@ try {
     ...process.env,
     SERVER_HOST: '127.0.0.1',
     SERVER_PORT: process.env.SMOKE_PORT ?? '3300',
+    RATE_LIMIT_MAX: '0',
   });
   const instance = createApp(config, { staticDirectory: false });
   close = instance.close;
@@ -23,8 +24,12 @@ try {
   const base = `http://127.0.0.1:${config.port}`;
   const configured = Object.keys(config.networks) as Network[];
   step = 'network discovery';
-  const discovery = await (await fetch(`${base}/api/networks`)).json();
-  if (JSON.stringify(discovery.networks) !== JSON.stringify(configured)) throw new Error();
+  const discoveryResponse = await fetch(`${base}/api/networks`, {
+    signal: AbortSignal.timeout(45000),
+  });
+  if (!discoveryResponse.ok) throw new Error();
+  const discovery = await discoveryResponse.json();
+  if (JSON.stringify(discovery?.networks) !== JSON.stringify(configured)) throw new Error();
   const results = await Promise.all(
     configured.map(async (network) => {
       let stage = 'upstream status';
@@ -47,22 +52,30 @@ try {
         const status = await response.json();
         if (
           !response.ok ||
-          !status.connected ||
+          status?.connected !== true ||
           status.network !== network ||
-          !Number.isSafeInteger(status.height)
+          !Number.isSafeInteger(status.height) ||
+          status.height < 0
         )
           throw new Error();
         passed++;
+        stage = 'Electrum indexed height';
+        const indexed = await rpc('electrum', 'blockchain.headers.subscribe', []);
+        if (!Number.isSafeInteger(indexed?.height) || indexed.height < 0) throw new Error();
+        passed++;
+        stage = 'non-genesis sample height';
+        const syncedHeight = Math.min(status.height, indexed.height);
+        if (syncedHeight === 0) throw new Error();
+        const sampleHeight = Math.max(1, syncedHeight - 6);
         stage = 'confirmed block hash';
-        // Give an independently syncing Electrum server six blocks of headroom.
-        const blockHash = await rpc('core', 'getblockhash', [Math.max(0, status.height - 6)]);
+        const blockHash = await rpc('core', 'getblockhash', [sampleHeight]);
         if (typeof blockHash !== 'string' || !/^[0-9a-f]{64}$/.test(blockHash)) throw new Error();
         passed++;
         stage = 'confirmed block header height';
         const header = await rpc('core', 'getblockheader', [blockHash, true]);
         if (
           header.hash !== blockHash ||
-          header.height !== Math.max(0, status.height - 6) ||
+          header.height !== sampleHeight ||
           !(header.confirmations > 0)
         )
           throw new Error();

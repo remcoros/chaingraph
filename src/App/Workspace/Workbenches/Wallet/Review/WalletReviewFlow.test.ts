@@ -91,6 +91,7 @@ describe('Wallet transaction flow controls', () => {
     ];
     const html = renderFlow(flow, `tx:${txid}`);
     expect(html).toContain('Newly mined coins');
+    expect(html).not.toContain('Value not loaded');
     expect(html.match(/aria-label="Copy outpoint"/g)).toHaveLength(2);
     expect(html).toContain('Editing transaction');
   });

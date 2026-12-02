@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import EntityBrowser from './EntityBrowser';
@@ -37,6 +37,28 @@ function Host() {
 const pageLabel = () => screen.getByText(/^Page \d+ \/ \d+$/).textContent;
 
 describe('EntityBrowser paging', () => {
+  it('lets nested visibility controls handle their own keyboard activation', () => {
+    const onSelect = vi.fn();
+    const onSetHidden = vi.fn();
+    render(
+      <EntityBrowser
+        nodes={[nodes[0]]}
+        annotations={{}}
+        filters={{}}
+        onFiltersChange={() => {}}
+        onResetFilters={() => {}}
+        onSelect={onSelect}
+        onSetHidden={onSetHidden}
+      />,
+    );
+    const hide = screen.getByRole('button', { name: /hide .* from graph/i });
+    expect(fireEvent.keyDown(hide, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(hide, { key: ' ' })).toBe(true);
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.click(hide);
+    expect(onSetHidden).toHaveBeenCalledWith([nodes[0].id], true);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
   it('pages through the entities it is given', () => {
     render(<Host />);
     expect(pageLabel()).toMatch(/^Page 1 \//);

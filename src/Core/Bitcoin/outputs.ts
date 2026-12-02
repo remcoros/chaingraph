@@ -25,32 +25,37 @@ const reportedScriptTypes = new Set<OutputScriptType>([
   'anchor',
 ]);
 
+function isReportedScriptType(type: string | undefined): type is OutputScriptType {
+  return reportedScriptTypes.has(type as OutputScriptType);
+}
+
 function exactOutputScriptType(hex: string | undefined): OutputScriptType | undefined {
-  const normalized = hex?.toLowerCase();
-  return normalized === undefined
-    ? undefined
-    : /^76a914[0-9a-f]{40}88ac$/.test(normalized)
-      ? 'pubkeyhash'
-      : /^a914[0-9a-f]{40}87$/.test(normalized)
-        ? 'scripthash'
-        : /^0014[0-9a-f]{40}$/.test(normalized)
-          ? 'witness_v0_keyhash'
-          : /^0020[0-9a-f]{64}$/.test(normalized)
-            ? 'witness_v0_scripthash'
-            : /^5120[0-9a-f]{64}$/.test(normalized)
-              ? 'witness_v1_taproot'
-              : undefined;
+  if (hex === undefined) return undefined;
+  if (/^76a914[0-9a-f]{40}88ac$/i.test(hex)) return 'pubkeyhash';
+  if (/^a914[0-9a-f]{40}87$/i.test(hex)) return 'scripthash';
+  if (/^0014[0-9a-f]{40}$/i.test(hex)) return 'witness_v0_keyhash';
+  if (/^0020[0-9a-f]{64}$/i.test(hex)) return 'witness_v0_scripthash';
+  if (/^5120[0-9a-f]{64}$/i.test(hex)) return 'witness_v1_taproot';
+  if (/^51024e73$/i.test(hex)) return 'anchor';
+  return undefined;
+}
+
+function normalizedScriptReport(type: string | undefined, exact: OutputScriptType | undefined) {
+  // Bitcoin Core versions before P2A recognition reported this exact script as unknown witness.
+  return type === 'witness_unknown' && exact === 'anchor' ? 'anchor' : type;
 }
 
 /** Raw bytes establish an exact outer script type. A known report can fill a missing raw type. */
 export function outputScriptType(output: TxOutput): OutputScriptType | undefined {
   const decoded = exactOutputScriptType(output.scriptPubKey.hex);
-  const reported = output.scriptPubKey.type;
+  const reported = normalizedScriptReport(output.scriptPubKey.type, decoded);
   if (decoded && reported && reported !== 'nonstandard' && decoded !== reported) return undefined;
-  const known = reportedScriptTypes.has(reported as OutputScriptType)
-    ? (reported as OutputScriptType)
-    : undefined;
-  return decoded ?? known;
+  if (output.scriptPubKey.hex !== undefined && !decoded) {
+    // These reported types have no exact template decoder here.
+    if (reported === 'pubkey' || reported === 'multisig') return reported;
+    return undefined;
+  }
+  return decoded ?? (isReportedScriptType(reported) ? reported : undefined);
 }
 
 export function outputScriptHex(output: TxOutput, network: Network): string | undefined {
@@ -91,19 +96,33 @@ export function previousOutputsConflict(
   network: Network,
 ): boolean {
   if (sats(left.value) !== sats(right.value)) return true;
-  const leftType = left.scriptPubKey.type,
-    rightType = right.scriptPubKey.type;
-  if (
+  const leftScript = outputScriptHex(left, network);
+  const rightScript = outputScriptHex(right, network);
+  if (leftScript !== undefined && rightScript !== undefined && leftScript !== rightScript)
+    return true;
+  const leftExact = exactOutputScriptType(left.scriptPubKey.hex);
+  const rightExact = exactOutputScriptType(right.scriptPubKey.hex);
+  const leftHasHex = left.scriptPubKey.hex !== undefined;
+  const rightHasHex = right.scriptPubKey.hex !== undefined;
+  const leftReport = normalizedScriptReport(
+    left.scriptPubKey.type,
+    leftHasHex ? leftExact : rightExact,
+  );
+  const rightReport = normalizedScriptReport(
+    right.scriptPubKey.type,
+    rightHasHex ? rightExact : leftExact,
+  );
+  const leftType =
+    !rightHasHex && isReportedScriptType(rightReport) ? (leftExact ?? leftReport) : leftReport;
+  const rightType =
+    !leftHasHex && isReportedScriptType(leftReport) ? (rightExact ?? rightReport) : rightReport;
+  return Boolean(
     leftType &&
     rightType &&
     leftType !== 'nonstandard' &&
     rightType !== 'nonstandard' &&
-    leftType !== rightType
-  )
-    return true;
-  const leftScript = outputScriptHex(left, network);
-  const rightScript = outputScriptHex(right, network);
-  return leftScript !== undefined && rightScript !== undefined && leftScript !== rightScript;
+    leftType !== rightType,
+  );
 }
 
 /** The single address a loaded output pays, when it has exactly one. */

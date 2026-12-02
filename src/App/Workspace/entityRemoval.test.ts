@@ -195,6 +195,22 @@ describe('workspace entity removal', () => {
     expect(planEntityRemoval(next, `addr:${address}`)).toBeUndefined();
     expect(() => parseWorkspace(next)).not.toThrow();
   });
+  it.each([false, true])(
+    'preserves address focus only when loaded evidence remains (%s)',
+    (retained) => {
+      const w = fixture();
+      const selected = `addr:${address}`;
+      w.chainData.watchedAddresses = [address];
+      if (retained) w.chainData.transactions[parent].vout[0].scriptPubKey = { address };
+      w.view.graphNodeIds = [selected, `tx:${child}`];
+      w.view.filters = { focus: { id: selected, hops: 1 } };
+      const next = removeWorkspaceEntity(w, selected);
+      expect(next.view.graphNodeIds).toEqual(
+        retained ? [selected, `tx:${child}`] : [`tx:${child}`],
+      );
+      expect(next.view.filters?.focus).toEqual(retained ? w.view.filters.focus : undefined);
+    },
+  );
 });
 
 const grandparent = 'c'.repeat(64),
@@ -300,7 +316,9 @@ describe('automatic ancestor cleanup after transaction removal', () => {
   it('retains annotated address provenance and watched-address observations in automatic context', () => {
     for (const watched of [true, false]) {
       const w = automaticBranch();
-      w.chainData.transactions[parent].vout[0].scriptPubKey = { address };
+      w.chainData.transactions[parent].vout[0].scriptPubKey = {
+        hex: Buffer.from(bitcoinAddress.toOutputScript(address, networks.bitcoin)).toString('hex'),
+      };
       if (watched) w.chainData.watchedAddresses = [address];
       else w.annotations.entities[`addr:${address}`] = note;
       const next = removeWorkspaceEntity(w, `tx:${child}`);

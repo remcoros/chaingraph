@@ -155,26 +155,26 @@ function historyObservation(
 
   let matched = false;
   let complete = true;
+  let checkedAt: string | undefined;
   const entries: { tx_hash: string; height: number }[] = [];
   const target = addressToScriptHash(address, workspace.network);
   for (const wallet of workspace.wallets.definitions) {
-    for (const item of verifiedWalletAddresses(wallet, workspace.network)) {
-      if (addressToScriptHash(item.address, workspace.network) !== target) continue;
-      matched = true;
-      complete = complete && wallet.scanComplete === true;
-      entries.push(...(item.history ?? []));
-    }
+    const item = verifiedWalletAddresses(wallet, workspace.network).find(
+      (entry) => entry.scripthash === target,
+    );
+    if (!item) continue;
+    matched = true;
+    complete = complete && wallet.scanComplete === true;
+    entries.push(...(item.history ?? []));
+    if (wallet.scannedAt && (!checkedAt || Date.parse(wallet.scannedAt) > Date.parse(checkedAt)))
+      checkedAt = wallet.scannedAt;
   }
   if (!matched) return { source: 'loaded transactions', complete: false };
   return {
     observation: { history: entries, truncated: !complete },
     source: 'wallet history',
     complete,
-    checkedAt: workspace.wallets.definitions
-      .map((wallet) => wallet.scannedAt)
-      .filter((value): value is string => value !== undefined)
-      .sort()
-      .at(-1),
+    checkedAt,
   };
 }
 

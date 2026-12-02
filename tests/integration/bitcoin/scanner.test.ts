@@ -6,6 +6,7 @@ import {
   fetchAddressBalance,
   fetchAddressUtxos,
   backendRpcFailureMessage,
+  classifyRpcFailure,
   loadAddress,
   mapLimit,
   MAX_SCAN_TRANSACTIONS,
@@ -16,6 +17,7 @@ import type { Wallet } from '../../../src/Core/Workspace/Wallets/wallets';
 import { createWorkspace } from '../../../src/Core/Workspace/createWorkspace';
 import { parseWorkspace } from '../../../src/Core/Workspace/Persistence';
 import type { Network } from '../../../src/Core/Bitcoin';
+import { MAX_MONEY_SATS } from '../../../src/Core/Bitcoin';
 import type { Transaction } from '../../../src/Core/ChainData';
 
 import { address as bitcoinAddress } from 'bitcoinjs-lib';
@@ -91,6 +93,37 @@ describe('browser-side wallet scanner', () => {
     }
   });
 
+  it('rejects a history row with a non-string transaction ID', async () => {
+    mockRpc(() => [{ tx_hash: [txid(1)], height: 100 }]);
+    const failure = await fetchHistory('mainnet', txid(2)).catch((error: unknown) => error);
+    expect(classifyRpcFailure(failure)).toBe('invalid-response');
+  });
+
+  it('rejects impossible live address balances and UTXO lists before publication', async () => {
+    const target = bitcoinAddress.toBech32(new Uint8Array(20).fill(7), 0, 'bc');
+    mockRpc(() => ({ confirmed: 1, unconfirmed: -2 }));
+    await expect(fetchAddressBalance('mainnet', target)).rejects.toThrow();
+
+    const output = { tx_hash: txid(1), tx_pos: 2, height: 123, value: MAX_MONEY_SATS };
+    for (const second of [
+      { ...output, value: 0 },
+      { ...output, height: 124 },
+      { ...output, tx_pos: 3, value: 1 },
+    ]) {
+      mockRpc(() => [output, second]);
+      await expect(fetchAddressUtxos('mainnet', target)).rejects.toThrow();
+    }
+  });
+
+  it('counts repeated identical Electrum UTXO rows only once', async () => {
+    const target = bitcoinAddress.toBech32(new Uint8Array(20).fill(7), 0, 'bc');
+    const output = { tx_hash: txid(1), tx_pos: 2, height: 123, value: MAX_MONEY_SATS };
+    mockRpc(() => [output, output]);
+    expect((await fetchAddressUtxos('mainnet', target)).utxos).toEqual([
+      { txid: txid(1), vout: 2, height: 123, valueSats: MAX_MONEY_SATS },
+    ]);
+  });
+
   it('retains the safe backend history failure message for presentation', async () => {
     vi.stubGlobal(
       'fetch',
@@ -124,13 +157,31 @@ describe('browser-side wallet scanner', () => {
     });
     const result = await scanWallet(wallet, 'mainnet', {}, { gap: 20, maxIndex: 40 });
     expect(result.wallet.addresses.filter((a) => a.branch === 0)).toHaveLength(30);
-    expect(result.wallet.addresses.filter((a) => a.branch === 1)).toHaveLength(30);
+    expect(result.wallet.addresses.filter((a) => a.branch === 1)).toHaveLength(21);
     expect(result.wallet.scanComplete).toBe(true);
     expect(result.transactions.map((t) => t.txid)).toEqual([txid(1)]);
     expect(requested.filter((r) => r.method === 'getrawtransaction')).toHaveLength(1);
     expect(peak).toBeLessThanOrEqual(4);
     expect(JSON.stringify(requested)).not.toContain(zpub);
     expect(new Set(requested.map((request) => request.network))).toEqual(new Set(['mainnet']));
+  });
+
+  it('stops at the address gap even if the remaining batch would contain activity', async () => {
+    const receive = deriveAddresses(zpub, 'mainnet', 'p2wpkh', 0, 0, 10);
+    mockRpc((request) =>
+      request.method === 'blockchain.scripthash.get_history'
+        ? request.params[0] === receive[9].scripthash
+          ? [{ tx_hash: txid(1), height: 100 }]
+          : []
+        : transaction(request.params[0] as string),
+    );
+    const result = await scanWallet(wallet, 'mainnet', {}, { gap: 1, maxIndex: 20 });
+    expect(result.wallet.addresses.map(({ branch, index }) => [branch, index])).toEqual([
+      [0, 0],
+      [1, 0],
+    ]);
+    expect(result.wallet.scanComplete).toBe(true);
+    expect(result.transactions).toEqual([]);
   });
 
   it('reports incomplete discovery when the address cap is reached before the gap', async () => {
@@ -273,18 +324,26 @@ describe('browser-side wallet scanner', () => {
   });
 
   it('drops pending transaction IDs no longer present in refreshed histories', async () => {
-    mockRpc((request) =>
-      request.method === 'blockchain.scripthash.get_history'
+    const first = deriveAddresses(zpub, 'mainnet', 'p2wpkh', 0, 0, 1)[0];
+    const calls: Request[] = [];
+    mockRpc((request) => {
+      calls.push(request);
+      return request.method === 'blockchain.scripthash.get_history'
         ? []
-        : transaction(request.params[0] as string),
-    );
+        : transaction(request.params[0] as string);
+    });
     const result = await scanWallet(
-      { ...wallet, pendingTransactionIds: [txid(99)] },
+      {
+        ...wallet,
+        addresses: [{ ...first, history: [{ tx_hash: txid(99), height: 100 }] }],
+        pendingTransactionIds: [txid(99)],
+      },
       'mainnet',
       {},
       { gap: 10, maxIndex: 20 },
     );
     expect(result.transactions).toEqual([]);
+    expect(calls.some((call) => call.method === 'getrawtransaction')).toBe(false);
     expect(result.wallet.pendingTransactionIds).toEqual([]);
     expect(result.truncated).toBe(false);
   });
@@ -464,15 +523,33 @@ describe('browser-side wallet scanner', () => {
   it('does not commit a completed download batch after cancellation', async () => {
     const first = deriveAddresses(zpub, 'mainnet', 'p2wpkh', 0, 0, 1)[0];
     const controller = new AbortController();
+    let fetched = false;
+    let cancelled = false;
     mockRpc((request) => {
       if (request.method === 'blockchain.scripthash.get_history')
         return request.params[0] === first.scripthash ? [{ tx_hash: txid(1), height: 100 }] : [];
-      controller.abort();
+      fetched = true;
       return transaction(txid(1));
     });
     await expect(
-      scanWallet(wallet, 'mainnet', {}, { gap: 10, maxIndex: 30, signal: controller.signal }),
-    ).rejects.toThrow();
+      scanWallet(
+        wallet,
+        'mainnet',
+        {},
+        {
+          gap: 10,
+          maxIndex: 30,
+          signal: controller.signal,
+          onProgress: () => {
+            if (fetched) {
+              cancelled = true;
+              controller.abort();
+            }
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(cancelled).toBe(true);
     expect(wallet.addresses).toEqual([]);
     expect(wallet.scannedAt).toBeUndefined();
   });

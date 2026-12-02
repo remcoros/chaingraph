@@ -9,6 +9,7 @@ it('lets foreground work preempt automatic work, without making idle foreground 
   const setOperation = vi.fn();
   const core = {
     activeWorkspaceRef: { current: { id: 'public-fixture' } },
+    workspaces: { getUnlocked: () => undefined },
     setOperation,
     setError: vi.fn(),
     setNotice: vi.fn(),

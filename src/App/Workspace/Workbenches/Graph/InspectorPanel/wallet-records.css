@@ -8,6 +8,14 @@
 .right-panel .has-wallet-tabs > .wallet-panel-tab {
   grid-column: span 2;
 }
+.right-panel .has-wallet-tabs > .wallet-panel-tab:not(.wallet-panel-tab-wide) {
+  flex-wrap: wrap;
+  align-content: center;
+  row-gap: 2px;
+  padding-inline: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .right-panel .has-wallet-tabs > .wallet-panel-tab-wide {
   grid-column: span 3;
 }

@@ -263,6 +263,7 @@ const EntityRow = memo(function EntityRow({
           else actions.current.onSelect(node.id);
         }}
         onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
           if (actions.current.toggleSelection && (event.ctrlKey || event.metaKey))
@@ -490,7 +491,14 @@ export default function EntityBrowser({
           </div>
           {onVisibilityChange &&
             (() => {
-              const meta = VISIBILITY_META[visibility];
+              const meta =
+                visibility === 'graph' && !filtersLinked
+                  ? {
+                      ...VISIBILITY_META.graph,
+                      label: 'Not hidden',
+                      hint: 'Show entities that are not hidden.',
+                    }
+                  : VISIBILITY_META[visibility];
               return (
                 <button
                   type="button"
@@ -620,7 +628,7 @@ export default function EntityBrowser({
           <span role="status">
             {contextPreviewPending
               ? 'Filtering…'
-              : `${nodes.length.toLocaleString()} ${visibility === 'graph' ? 'on graph' : 'matches'} / ${loadedCount.toLocaleString()} loaded`}
+              : `${nodes.length.toLocaleString()} ${visibility === 'graph' && filtersLinked ? 'on graph' : 'matches'} / ${loadedCount.toLocaleString()} loaded`}
           </span>
           <div className="entity-result-actions">
             <EntitySortButton sort={sort} onChange={setSort} />

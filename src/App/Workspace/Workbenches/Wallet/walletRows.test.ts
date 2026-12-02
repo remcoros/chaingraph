@@ -266,6 +266,7 @@ describe('shared Wallet rows', () => {
       { id: 'address-two', transactionIds: [B] },
       { id: 'address-three', transactionIds: [C] },
       { id: 'output', txid: C, transactionIds: [B] },
+      { id: 'second-hop', transactionIds: [A] },
     ];
     expect(matchRelatedEntities(candidates, [candidates[1]], 'transaction')).toEqual([
       'address-one',
@@ -472,11 +473,14 @@ it('groups derived coin context around the same conservative transaction effect'
   const review = buildWalletReview(workspace, wallet, { utxos });
   const rows = buildWalletReviewRows(workspace, wallet, utxos, review.groups);
   const ordinary = buildWalletRecordRows(workspace, wallet, utxos, review.items).transactions;
-  for (const row of rows.filter((entry) => entry.kind === 'transaction')) {
+  const grouped = rows.filter((entry) => entry.kind === 'transaction');
+  expect(grouped.map((entry) => entry.txid)).toContain(B);
+  expect(ordinary.map((entry) => entry.txid)).toEqual(expect.arrayContaining([A, B]));
+  for (const row of grouped) {
     expect(row.key).toBe(transactionReference(row.txid!));
     expect(row.amountSats).toBe(ordinary.find((entry) => entry.key === row.key)?.amountSats);
   }
-  expect(ordinary.find((entry) => entry.txid === A)?.amountSats).toBeUndefined();
+  expect(ordinary.find((entry) => entry.txid === A)!.amountSats).toBeUndefined();
 });
 
 it('does not keep satisfied goals in Later or open even if an earlier decision was deferred', () => {

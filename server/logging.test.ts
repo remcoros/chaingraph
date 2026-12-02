@@ -46,4 +46,14 @@ describe('backend failure logging', () => {
       status: 400,
     });
   });
+  it.each([null, undefined])('records the context when no error details exist (%s)', (error) => {
+    const write = vi.spyOn(console, 'error').mockImplementation(() => {});
+    logFailure({ component: 'http-api', operation: 'rpc', network: 'testnet4', error });
+    expect(JSON.parse(String(write.mock.calls[0][0]))).toMatchObject({
+      level: 'error',
+      component: 'http-api',
+      operation: 'rpc',
+      network: 'testnet4',
+    });
+  });
 });

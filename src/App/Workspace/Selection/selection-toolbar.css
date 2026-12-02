@@ -9,6 +9,7 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
+  width: max-content;
   max-width: min(760px, calc(100vw - 24px));
   padding: 6px;
   border: 1px solid var(--color-rule);
@@ -52,9 +53,6 @@
 .selection-toolbar .icon-picker-label {
   font-size: 11px;
   color: var(--color-muted);
-}
-.selection-toolbar .icon-picker-trigger {
-  min-height: 30px;
 }
 .selection-toolbar-replace {
   display: inline-flex;
@@ -156,7 +154,8 @@
     padding: 5px;
     max-width: calc(100vw - 16px);
   }
-  .selection-toolbar button {
+  .selection-toolbar button,
+  .selection-toolbar .icon-picker-trigger {
     min-height: 38px;
   }
   /* Keep touch targets while fitting the actions into fewer rows. */

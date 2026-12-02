@@ -17,7 +17,7 @@ export function reconcileChainObservations(
     if (transactions === incoming.chainData.transactions) transactions = { ...transactions };
     // Keep useful compatible previous-output enrichment from the older request.
     transactions[id] = {
-      ...mergeTransactionObservations(current, transaction, incoming.network),
+      ...mergeTransactionObservations(transaction, current, incoming.network),
       status: current.status,
     };
   }

@@ -68,10 +68,18 @@ describe('SelectedTags', () => {
   });
 
   it('leaves the picker open while nothing it depends on changes', () => {
-    render(<Host second={createWorkspace('Other', 'mainnet')} />);
+    const workspace = createWorkspace('Tags fixture', 'mainnet');
+    const subject = (workspace: Workspace) => (
+      <SelectedTags
+        workspace={workspace}
+        selected={node(A)}
+        onChange={() => {}}
+        onManage={() => {}}
+      />
+    );
+    const view = render(subject(workspace));
     fireEvent.click(addButton());
-    fireEvent.click(addButton());
-    fireEvent.click(addButton());
+    view.rerender(subject({ ...workspace, annotations: { ...workspace.annotations } }));
     expect(addButton().getAttribute('aria-expanded')).toBe('true');
   });
 });

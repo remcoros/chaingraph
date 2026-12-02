@@ -76,6 +76,9 @@ export function HelpMenu({ actions }: { actions: HelpAction[] }) {
           role="menu"
           aria-label="Help and samples"
           className="dropdown help-menu-items"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.preventDefault();

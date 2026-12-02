@@ -1,9 +1,5 @@
 import type { SavedWorkspace } from '../savedWorkspace';
-import {
-  assertEnvelopeHeader,
-  MAX_ENCRYPTED_FILE_BYTES,
-  type EncryptedEnvelope,
-} from '../Codec/encryptedEnvelope';
+import { assertEnvelopeHeader, type EncryptedEnvelope } from '../Codec/encryptedEnvelope';
 import { WorkspaceCryptoError } from '../Codec/workspaceCodecError';
 import { operationError, operationErrorCode } from '../workspacePersistenceError';
 import { indexedEnvelopeStorage, type EnvelopeStorage } from './indexedEnvelopeStorage';
@@ -22,29 +18,18 @@ export interface WorkspaceStorageOptions {
 }
 
 function validEnvelope(value: unknown): value is EncryptedEnvelope {
-  if (!value || typeof value !== 'object') return false;
-  const envelope = value as EncryptedEnvelope;
-  return !(
-    Object.keys(envelope).sort().join(',') !==
-      (envelope.version === 2
-        ? 'cipher,ciphertext,compression,format,iterations,iv,kdf,salt,version'
-        : 'cipher,ciphertext,format,iterations,iv,kdf,salt,version') ||
-    envelope.format !== 'chaingraph-workspace' ||
-    (envelope.version !== 1 && envelope.version !== 2) ||
-    (envelope.version === 2 && !['none', 'gzip'].includes(envelope.compression)) ||
-    envelope.cipher !== 'AES-256-GCM' ||
-    envelope.kdf !== 'PBKDF2-SHA256' ||
-    envelope.iterations !== 600000 ||
-    typeof envelope.salt !== 'string' ||
-    !/^[A-Za-z0-9+/]{22}==$/.test(envelope.salt) ||
-    typeof envelope.iv !== 'string' ||
-    !/^[A-Za-z0-9+/]{16}$/.test(envelope.iv) ||
-    typeof envelope.ciphertext !== 'string' ||
-    envelope.ciphertext.length < 24 ||
-    envelope.ciphertext.length > MAX_ENCRYPTED_FILE_BYTES ||
-    envelope.ciphertext.length % 4 !== 0 ||
-    !/^[A-Za-z0-9+/]*={0,2}$/.test(envelope.ciphertext)
+  if (!value) return false;
+  assertEnvelopeHeader(value);
+  return (
+    /^[A-Za-z0-9+/]{22}==$/.test(value.salt) &&
+    /^[A-Za-z0-9+/]{16}$/.test(value.iv) &&
+    value.ciphertext.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(value.ciphertext)
   );
+}
+
+function validPublicName(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 100;
 }
 
 function parseSaved(raw: string | null): BrowserSavedWorkspace[] {
@@ -55,23 +40,20 @@ function parseSaved(raw: string | null): BrowserSavedWorkspace[] {
   const ids = new Set<string>();
   for (const record of records) {
     const envelope = record?.envelope;
-    if (envelope) assertEnvelopeHeader(envelope);
+    const inlineEnvelopeValid = validEnvelope(envelope);
     if (
       !record ||
       typeof record.id !== 'string' ||
       !/^[0-9a-f-]{36}$/i.test(record.id) ||
       ids.has(record.id) ||
-      (record.publicName !== undefined &&
-        (typeof record.publicName !== 'string' ||
-          !record.publicName.trim() ||
-          record.publicName.length > 100)) ||
+      (record.publicName !== undefined && !validPublicName(record.publicName)) ||
       typeof record.savedAt !== 'string' ||
       !Number.isFinite(Date.parse(record.savedAt)) ||
       (record.envelopeRef !== undefined
         ? typeof record.envelopeRef !== 'string' ||
           !/^indexeddb:[0-9a-f-]{36}$/i.test(record.envelopeRef) ||
           envelope !== undefined
-        : !validEnvelope(envelope))
+        : !inlineEnvelopeValid)
     ) {
       throw new Error('Invalid saved workspace index or encrypted envelope.');
     }
@@ -130,6 +112,14 @@ export class WorkspaceStorage {
       );
   }
 
+  private assertRevision(expectedRaw: string | null): void {
+    this.assertCurrent();
+    if (this.storedRaw !== expectedRaw)
+      throw new Error(
+        'Saved workspaces changed before the operation finished. Retry the operation.',
+      );
+  }
+
   async read(entry: SavedWorkspace, signal?: AbortSignal) {
     signal?.throwIfAborted();
     this.assertCurrent();
@@ -141,52 +131,53 @@ export class WorkspaceStorage {
     )
       throw new Error('Saved workspace changed; reload before unlocking.');
     const indexAtStart = this.storedRaw;
-    const envelope = currentEntry.envelopeRef
-      ? await this.envelopes?.read(currentEntry.envelopeRef)
-      : currentEntry.envelope;
-    if (envelope) {
-      try {
-        assertEnvelopeHeader(envelope);
-      } catch (error) {
-        throw operationError(operationErrorCode(error));
-      }
-    }
-    if (!validEnvelope(envelope))
-      throw new Error(
-        'Encrypted workspace data is missing or malformed. Restore an exported backup.',
-      );
     const assertUnchanged = () => {
       signal?.throwIfAborted();
       this.assertCurrent();
       if (this.storedRaw !== indexAtStart || !this.saved.includes(currentEntry))
         throw new Error('Saved workspace changed; reload before unlocking.');
     };
+    const envelope = currentEntry.envelopeRef
+      ? await this.envelopes?.read(currentEntry.envelopeRef)
+      : currentEntry.envelope;
     assertUnchanged();
-    return { envelope, assertUnchanged };
+    try {
+      if (validEnvelope(envelope)) return { envelope, assertUnchanged };
+    } catch (error) {
+      throw operationError(operationErrorCode(error));
+    }
+    throw new Error(
+      'Encrypted workspace data is missing or malformed. Restore an exported backup.',
+    );
   }
 
   async publishWorkspace(
     workspace: { id: string; name: string },
-    envelope: EncryptedEnvelope,
+    prepare: () => Promise<EncryptedEnvelope>,
   ): Promise<SavedWorkspace[]> {
+    this.assertCurrent();
+    const expectedRaw = this.storedRaw;
+    const { id, name } = workspace;
+    if (!validPublicName(name))
+      throw new Error('Enter a nonblank workspace name of up to 100 characters before saving.');
+    const envelope = await prepare();
     const commit = async (hasWebLock: boolean) => {
-      this.assertCurrent();
+      this.assertRevision(expectedRaw);
       const entry = {
-        id: workspace.id,
-        publicName: workspace.name,
+        id,
+        publicName: name,
         savedAt: new Date().toISOString(),
         envelope,
       };
       const previous = this.saved;
-      let saved = [entry, ...previous.filter((candidate) => candidate.id !== workspace.id)];
+      let saved = [entry, ...previous.filter((candidate) => candidate.id !== id)];
       if (saved.length > 100)
         throw new Error(
           'Browser storage supports at most 100 saved workspaces. Export this workspace to a file.',
         );
-      saved = await this.publish(saved, hasWebLock);
-      this.saved = saved;
+      saved = await this.publish(saved, expectedRaw, hasWebLock);
       await this.cleanReplaced(previous, saved);
-      return saved;
+      return this.publicSaved();
     };
     if (typeof navigator !== 'undefined' && navigator.locks)
       return navigator.locks.request(STORAGE_KEY, () => commit(true));
@@ -197,12 +188,11 @@ export class WorkspaceStorage {
     const commit = async (hasWebLock: boolean) => {
       this.assertCurrent();
       precondition?.();
+      const expectedRaw = this.storedRaw;
       const previous = this.saved;
       const saved = previous.filter((entry) => entry.id !== id);
-      await this.commitIndex(JSON.stringify(saved), hasWebLock, precondition);
-      this.saved = saved;
+      await this.commitIndex(saved, expectedRaw, hasWebLock, precondition);
       await this.cleanReplaced(previous, saved);
-      return saved;
     };
     if (typeof navigator !== 'undefined' && navigator.locks)
       await navigator.locks.request(STORAGE_KEY, () => commit(true));
@@ -210,13 +200,20 @@ export class WorkspaceStorage {
     return this.publicSaved();
   }
 
-  private async commitIndex(raw: string, hasWebLock: boolean, precondition?: () => void) {
+  private async commitIndex(
+    saved: BrowserSavedWorkspace[],
+    expectedRaw: string | null,
+    hasWebLock: boolean,
+    precondition?: () => void,
+  ) {
+    const raw = JSON.stringify(saved);
     let published = false;
     const publish = () => {
-      this.assertCurrent();
+      this.assertRevision(expectedRaw);
       precondition?.();
       this.storage().setItem(STORAGE_KEY, raw);
       this.storedRaw = raw;
+      this.saved = saved;
       published = true;
     };
     if (this.envelopes?.commitIndex) {
@@ -238,6 +235,7 @@ export class WorkspaceStorage {
 
   private async publish(
     saved: BrowserSavedWorkspace[],
+    expectedRaw: string | null,
     hasWebLock: boolean,
   ): Promise<BrowserSavedWorkspace[]> {
     this.assertCurrent();
@@ -250,7 +248,7 @@ export class WorkspaceStorage {
     const alreadyExternal = this.saved.some((entry) => entry.envelopeRef);
     if (estimatedLength <= INLINE_INDEX_LIMIT && !alreadyExternal) {
       try {
-        await this.commitIndex(JSON.stringify(saved), hasWebLock);
+        await this.commitIndex(saved, expectedRaw, hasWebLock);
         return saved;
       } catch (error) {
         if (
@@ -278,7 +276,7 @@ export class WorkspaceStorage {
     try {
       await this.envelopes.write(blobs);
       // The index is the commit point. Immutable new blobs cannot replace another tab's data.
-      await this.commitIndex(JSON.stringify(external), hasWebLock);
+      await this.commitIndex(external, expectedRaw, hasWebLock);
       return external;
     } catch (error) {
       await this.envelopes.remove(blobs.map((blob) => blob.reference)).catch(() => {});

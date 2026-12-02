@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler } from 'express';
+import { isIPv6 } from 'node:net';
 import path from 'node:path';
 import type { Network, ServerConfig } from './config';
 import { NetworkRegistry } from './networks';
@@ -6,12 +7,24 @@ import { errorMessage, SafeError } from './errors';
 import { logFailure } from './logging';
 import { parseRpc } from './rpc-schema';
 
+function responseOpen(res: express.Response) {
+  return !res.headersSent && !res.destroyed;
+}
+
 export function createApp(
   config: ServerConfig,
   options: { staticDirectory?: string | false } = {},
 ) {
   const app = express();
   const networks = new NetworkRegistry(config);
+  const bindHost = isIPv6(config.host) ? `[${config.host.split('%')[0]}]` : config.host;
+  const allowedHosts = new Set([
+    'localhost',
+    '127.0.0.1',
+    '[::1]',
+    new URL(`http://${bindHost}`).hostname,
+    ...config.allowedOrigins.map((origin) => new URL(origin).hostname),
+  ]);
   app.disable('x-powered-by');
   app.set('trust proxy', false);
   app.use((_req, res, next) => {
@@ -26,13 +39,6 @@ export function createApp(
   // Check Host as well as Origin to prevent DNS rebinding to a loopback service.
   app.use('/api', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
-    const allowedHosts = new Set([
-      'localhost',
-      '127.0.0.1',
-      '[::1]',
-      config.host,
-      ...config.allowedOrigins.map((origin) => new URL(origin).hostname),
-    ]);
     let hostname: string;
     try {
       hostname = new URL(`http://${req.headers.host ?? ''}`).hostname;
@@ -89,7 +95,7 @@ export function createApp(
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
-      if (!res.headersSent)
+      if (responseOpen(res))
         res
           .status(statusNetwork ? 200 : 504)
           .json(
@@ -122,10 +128,11 @@ export function createApp(
       pair = networks.get(req.query.network);
     } catch (error) {
       logFailure({ ...failure, error });
-      res.status(error instanceof SafeError ? error.status : 400).json({
-        error: errorMessage(error),
-        ...(error instanceof SafeError && error.code ? { code: error.code } : {}),
-      });
+      if (responseOpen(res))
+        res.status(error instanceof SafeError ? error.status : 400).json({
+          error: errorMessage(error),
+          ...(error instanceof SafeError && error.code ? { code: error.code } : {}),
+        });
       return;
     }
     const signal = requestSignal(res, pair.config.network);
@@ -138,11 +145,11 @@ export function createApp(
       const genesis = await pair.genesis(signal);
       failure = { component: 'electrum', operation: 'server.ping' };
       await pair.electrum.call('server.ping', [], genesis, signal);
-      if (!res.headersSent)
+      if (responseOpen(res))
         res.json({ network: pair.config.network, connected: true, height: info.blocks });
     } catch (error) {
       logFailure({ ...failure, network: pair.config.network, error });
-      if (!res.headersSent)
+      if (responseOpen(res))
         res.json({ network: pair.config.network, connected: false, error: errorMessage(error) });
     }
   });
@@ -177,7 +184,7 @@ export function createApp(
           result = await pair.electrum.call(method, params, genesis, signal);
         }
       }
-      if (!res.headersSent) {
+      if (responseOpen(res)) {
         const body = JSON.stringify({ result });
         if (
           Buffer.byteLength(body) > Math.min(config.maxResponseBytes, pair.config.maxResponseBytes)
@@ -189,7 +196,7 @@ export function createApp(
       }
     } catch (error) {
       logFailure({ ...failure, ...(selectedNetwork ? { network: selectedNetwork } : {}), error });
-      if (!res.headersSent)
+      if (responseOpen(res))
         res.status(error instanceof SafeError ? error.status : 502).json({
           error: errorMessage(error),
           ...(error instanceof SafeError && error.code ? { code: error.code } : {}),
@@ -231,17 +238,21 @@ export function createApp(
     });
   }
   const errors: ErrorRequestHandler = (error, _req, res, _next) => {
-    if (res.headersSent) return;
-    const status =
-      error?.type === 'entity.too.large' ? 413 : error instanceof SyntaxError ? 400 : 500;
-    res.status(status).json({
-      error:
-        status === 413
-          ? 'Request too large'
-          : status === 400
-            ? 'Invalid JSON request'
-            : 'Request failed',
-    });
+    if (!responseOpen(res)) return;
+    switch (error?.type) {
+      case 'entity.too.large':
+        res.status(413).json({ error: 'Request too large' });
+        return;
+      case 'entity.parse.failed':
+        res.status(400).json({ error: 'Invalid JSON request' });
+        return;
+      case 'charset.unsupported':
+      case 'encoding.unsupported':
+        res.status(415).json({ error: 'Unsupported request encoding' });
+        return;
+    }
+    if (error?.status === 404) res.status(404).json({ error: 'Application file not found' });
+    else res.status(500).json({ error: 'Request failed' });
   };
   app.use(errors);
   return {

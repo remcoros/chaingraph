@@ -86,6 +86,7 @@ it('keeps admitted connections when concurrent roots compete with discovered evi
       loadedSpenders: () => [],
       scope,
       signal: controller.signal,
+      allowNetwork: true,
       workerFactory: () => worker as unknown as Worker,
       onProgress(run) {
         if (run.results.some((item) => item.kind === 'connection')) controller.abort();
@@ -109,6 +110,50 @@ it('keeps admitted connections when concurrent roots compete with discovered evi
     scope.close();
     lookup.mockRestore();
     utxo.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('reports an unreadable neighbor reply and ends the pending scan', async () => {
+  vi.resetModules();
+  const runtime = {
+    onmessage: null as ((event: MessageEvent<ScanWorkerInput>) => void) | null,
+    onmessageerror: null as (() => void) | null,
+    postMessage: vi.fn<(message: ScanWorkerOutput) => void>(),
+  };
+  vi.stubGlobal('self', runtime);
+  try {
+    await import('./connectionScan.worker');
+    runtime.onmessage?.(
+      new MessageEvent<ScanWorkerInput>('message', {
+        data: {
+          type: 'start',
+          request: {
+            id: 'public-unreadable-reply',
+            source: out(1),
+            targetIds: [out(2)],
+            displayedNodeIds: [out(1), out(2)],
+            settings: { ...DEFAULT_SCAN_SETTINGS, maxMilliseconds: 1000 },
+          },
+        },
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(runtime.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'resolve' }),
+      ),
+    );
+    runtime.onmessageerror!();
+    expect(runtime.postMessage).toHaveBeenCalledWith({ type: 'error' });
+    await vi.waitFor(() =>
+      expect(runtime.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'complete',
+          run: expect.objectContaining({ status: 'cancelled' }),
+        }),
+      ),
+    );
+  } finally {
     vi.unstubAllGlobals();
   }
 });

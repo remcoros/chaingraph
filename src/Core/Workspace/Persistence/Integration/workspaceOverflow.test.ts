@@ -9,6 +9,7 @@ import {
 import type { EnvelopeStorage } from '../Browser/indexedEnvelopeStorage';
 import { createBrowserWorkspaceStore } from './workspaceStoreFixture';
 import { INLINE_INDEX_LIMIT } from '../Browser/workspaceStorage';
+import { WorkspacePersistenceImplementation } from '../workspacePersistence';
 
 const password = 'overflow storage password';
 function memoryStorage() {
@@ -225,6 +226,91 @@ describe('encrypted workspace overflow storage', () => {
     }
   });
 
+  it.each(['encryption', 'blob write'] as const)(
+    'rejects a stale save when the same persistence instance removes a record during %s',
+    async (stage) => {
+      vi.stubGlobal('navigator', {});
+      try {
+        const local = memoryStorage();
+        const blobs = encryptedMemory();
+        const started = deferred(),
+          release = deferred();
+        let pauseSave = false;
+        const pause = async (position: typeof stage) => {
+          if (pauseSave && stage === position) {
+            started.resolve();
+            await release.promise;
+          }
+        };
+        const persistence = new WorkspacePersistenceImplementation({
+          storage: local,
+          encrypt: async (data, passphrase) => {
+            const envelope = await encryptWorkspace(data, passphrase);
+            await pause('encryption');
+            return envelope;
+          },
+          envelopes: {
+            ...blobs.storage,
+            write: async (entries) => {
+              await blobs.storage.write(entries);
+              await pause('blob write');
+            },
+          },
+        });
+        local.limit(500);
+        const original = createWorkspace('Original', 'mainnet');
+        await persistence.save(original, password);
+        pauseSave = true;
+        const pending = persistence.save(
+          stage === 'encryption'
+            ? { ...original, name: 'Pending edit' }
+            : createWorkspace('New', 'mainnet'),
+          password,
+        );
+        const rejected = expect(pending).rejects.toThrow();
+        await started.promise;
+        await persistence.remove(original.id);
+        release.resolve();
+        await rejected;
+        expect(persistence.list()).toEqual([]);
+        expect(local.getItem()).toBe('[]');
+        expect(blobs.records.size).toBe(0);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it('reports the stale index when a removed workspace disappears during an unlock read', async () => {
+    const local = memoryStorage();
+    local.limit(500);
+    const blobs = encryptedMemory();
+    const seed = createBrowserWorkspaceStore({ storage: local, envelopes: blobs.storage });
+    const workspace = createWorkspace('Removed during unlock', 'mainnet');
+    seed.open(workspace, password);
+    await seed.lock(workspace.id);
+    const started = deferred(),
+      release = deferred();
+    const stale = createBrowserWorkspaceStore({
+      storage: local,
+      envelopes: {
+        ...blobs.storage,
+        read: async (reference) => {
+          started.resolve();
+          await release.promise;
+          return blobs.storage.read(reference);
+        },
+      },
+    });
+    const unlock = stale.unlock(stale.getSnapshot().saved[0], password);
+    const rejected = expect(unlock).rejects.toThrow(/reload/i);
+    await started.promise;
+    await seed.removeSaved(workspace.id);
+    release.resolve();
+    await rejected;
+    expect(stale.getSnapshot().unlocked).toEqual([]);
+  });
+
   it('retains edits arriving during an overflow save before locking', async () => {
     const local = memoryStorage(),
       blobs = encryptedMemory();
@@ -331,13 +417,27 @@ describe('encrypted workspace overflow storage', () => {
       seed.open(b, password);
       await seed.lock(a.id);
       await seed.lock(b.id);
+      const bothStaged = deferred();
+      const stage = vi.fn(blobs.storage.write);
+      const commitIndex = vi.fn(blobs.storage.commitIndex);
+      let writes = 0;
+      const envelopes: EnvelopeStorage = {
+        ...blobs.storage,
+        commitIndex,
+        write: async (entries) => {
+          await stage(entries);
+          writes += 1;
+          if (writes === 2) bothStaged.resolve();
+          await bothStaged.promise;
+        },
+      };
       const first = createBrowserWorkspaceStore({
         storage: local,
-        envelopes: blobs.storage,
+        envelopes,
       });
       const second = createBrowserWorkspaceStore({
         storage: local,
-        envelopes: blobs.storage,
+        envelopes,
       });
       await first.unlock(
         first.getSnapshot().saved.find((entry) => entry.id === a.id)!,
@@ -350,6 +450,7 @@ describe('encrypted workspace overflow storage', () => {
       first.update(a.id, (data) => ({ ...data, name: 'A edited' }));
       second.update(b.id, (data) => ({ ...data, name: 'B edited' }));
       const results = await Promise.allSettled([first.persist(a.id), second.persist(b.id)]);
+      expect(commitIndex).toHaveBeenCalledTimes(2);
       expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
       expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
       const reloaded = createBrowserWorkspaceStore({

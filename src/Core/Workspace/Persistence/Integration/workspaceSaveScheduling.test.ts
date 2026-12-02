@@ -42,8 +42,7 @@ describe('encrypted save scheduling around graph interaction', () => {
     const { store, id, raw } = fixture(encrypt);
     store.pauseAutosave(id, true);
     const pending = store.persist(id, true);
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(encrypt).not.toHaveBeenCalled();
     store.update(id, (w) => ({ ...w, description: 'Latest note during drag' }));
     store.pauseAutosave(id, false);
@@ -76,9 +75,10 @@ describe('encrypted save scheduling around graph interaction', () => {
     expect(raw()).toBeNull();
     store.pauseAutosave(id, false);
     await pending;
-    await store.persist(id);
-    const session = store.getUnlocked(id)!;
-    expect(session.savedRevision).toBe(session.revision);
+    await vi.waitFor(() => {
+      const session = store.getUnlocked(id)!;
+      expect(session.savedRevision).toBe(session.revision);
+    });
     expect(await decryptWorkspace(JSON.parse(raw()!)[0].envelope, password)).toMatchObject({
       description: 'Edit while prior save finishes',
     });

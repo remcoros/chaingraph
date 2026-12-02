@@ -133,7 +133,6 @@ export function listWalletRelationships(
   const addresses = verifiedWalletAddresses(wallet, workspace.network);
   const hashes = new Set(addresses.map((entry) => entry.scripthash));
   const outputs = new Map<string, WalletRelationship>();
-  const owned = new Set<string>();
   const received = new Map<string, string[]>();
   const spent = new Map<string, string[]>();
   const known = new Set<string>();
@@ -181,33 +180,9 @@ export function listWalletRelationships(
       const entry = subject(txid, output.n, output);
       outputs.set(entry.id, entry);
       if (entry.ownership !== 'wallet') continue;
-      owned.add(entry.id);
       const ids = received.get(txid) ?? [];
       ids.push(entry.id);
       received.set(txid, ids);
-      known.add(txid);
-    }
-  }
-  for (const [txid, transaction] of transactions) {
-    const ids = new Set<string>();
-    for (const input of transaction.vin) {
-      const parent = canonicalTransactionId(input.txid);
-      if (input.coinbase !== undefined || !parent || !validOutputIndex(input.vout)) continue;
-      const id = outpointReference(parent, input.vout);
-      const resolution = resolvePreviousOutput(
-        { network: workspace.network, transactions: workspace.chainData.transactions },
-        { txid: parent, vout: input.vout },
-        prevouts,
-      );
-      if (resolution.status === 'loaded' || resolution.status === 'attached') {
-        const entry = outputs.get(id) ?? subject(parent, input.vout, resolution.output);
-        outputs.set(id, entry);
-        if (entry.ownership === 'wallet') owned.add(id);
-      }
-      if (owned.has(id)) ids.add(id);
-    }
-    if (ids.size) {
-      spent.set(txid, [...ids].sort());
       known.add(txid);
     }
   }
@@ -228,12 +203,29 @@ export function listWalletRelationships(
       });
     list.set(entry.id, relationship);
   };
-  for (const [txid, walletOutputIds] of received) {
-    for (const input of transactions.get(txid)!.vin) {
+  for (const [txid, transaction] of transactions) {
+    const spentIds = new Set<string>();
+    const receivedIds = received.get(txid);
+    for (const input of transaction.vin) {
       const parent = canonicalTransactionId(input.txid);
       if (input.coinbase !== undefined || !parent || !validOutputIndex(input.vout)) continue;
       const id = outpointReference(parent, input.vout);
-      add(sources, outputs.get(id) ?? subject(parent, input.vout), txid, walletOutputIds);
+      const resolution = resolvePreviousOutput(
+        { network: workspace.network, transactions: workspace.chainData.transactions },
+        { txid: parent, vout: input.vout },
+        prevouts,
+      );
+      let entry: WalletRelationship | undefined;
+      if (resolution.status === 'loaded' || resolution.status === 'attached') {
+        entry = outputs.get(id) ?? subject(parent, input.vout, resolution.output);
+        outputs.set(id, entry);
+        if (entry.ownership === 'wallet') spentIds.add(id);
+      }
+      if (receivedIds) add(sources, entry ?? subject(parent, input.vout), txid, receivedIds);
+    }
+    if (spentIds.size) {
+      spent.set(txid, [...spentIds].sort());
+      known.add(txid);
     }
   }
   for (const [txid, walletOutputIds] of spent) {

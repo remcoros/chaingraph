@@ -20,6 +20,7 @@ export function AboutDialog({
   onTour,
   status,
   statusError,
+  discoveryError,
   networks,
   statuses = {},
   onReconnect,
@@ -29,6 +30,7 @@ export function AboutDialog({
   onTour?: () => void;
   status?: BackendStatus;
   statusError?: string;
+  discoveryError?: string;
   networks?: Network[];
   statuses?: Partial<Record<Network, BackendStatus>>;
   onReconnect: () => void;
@@ -92,8 +94,18 @@ export function AboutDialog({
           <h3>Build an investigation</h3>
           <ol className="workflow-guide">
             <li>
-              <strong>Start with an output or wallet.</strong> Paste a transaction, txid:vout or
-              address. Example workspaces contain real transactions with starter labels and tags.
+              {DEMO_MODE ? (
+                <>
+                  <strong>Open an example workspace.</strong> Select an output or look up a
+                  transaction, outpoint or address already saved in that workspace.
+                </>
+              ) : (
+                <>
+                  <strong>Start with an output or wallet.</strong> Paste a transaction, txid:vout or
+                  address. Example workspaces contain real transactions with starter labels and
+                  tags.
+                </>
+              )}
             </li>
             <li>
               <strong>Follow one path at a time.</strong> Cubes are transactions; spheres are
@@ -162,7 +174,7 @@ export function AboutDialog({
               <dd>{status?.network ?? 'Unknown'}</dd>
             </div>
             <div>
-              <dt>Reported height</dt>
+              <dt>{discoveryError ? 'Last reported height' : 'Reported height'}</dt>
               <dd>{status?.height?.toLocaleString() ?? 'Unavailable'}</dd>
             </div>
           </dl>
@@ -176,9 +188,10 @@ export function AboutDialog({
                 <div key={network} className="network-connection-row" data-network={network}>
                   <strong>{network}</strong>
                   <span>
+                    {discoveryError && statuses[network] && 'Last reported · '}
                     {statuses[network]?.connected
                       ? `Connected · ${statuses[network]?.height?.toLocaleString() ?? 'height unavailable'}`
-                      : statuses[network]
+                      : statuses[network] || discoveryError
                         ? 'Unavailable'
                         : 'Checking connection…'}
                   </span>

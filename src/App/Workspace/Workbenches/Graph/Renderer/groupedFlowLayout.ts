@@ -708,5 +708,5 @@ export function groupedFlowLayout(request: LayoutRequest): [string, Position][] 
   ]);
   return nodes
     .filter((node) => recognized.has(node.id) && positions.has(node.id))
-    .map((node) => [node.id, positions.get(node.id)!]);
+    .map((node) => [node.id, cached.get(node.id) ?? positions.get(node.id)!]);
 }

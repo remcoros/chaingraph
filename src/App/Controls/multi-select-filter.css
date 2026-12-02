@@ -33,12 +33,16 @@
   margin: 0;
 }
 .anchored-popover .multi-select-filter-empty-toggle {
-  min-height: 0;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--color-muted);
   font-size: 11px;
+}
+@media (min-width: 1000px) and (pointer: fine) {
+  .anchored-popover .multi-select-filter-empty-toggle {
+    min-height: 0;
+  }
 }
 .anchored-popover .multi-select-filter-empty-toggle:hover {
   color: var(--color-ink);

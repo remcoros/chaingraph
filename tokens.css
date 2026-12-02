@@ -12,6 +12,7 @@
   --color-muted: #a1adb0;
   --color-faint: #859298;
   --color-rule: #303a3e;
+  --color-control-border: #69767b;
   --color-accent: #f7931a;
   --color-accent-hover: #ffa33a;
   --color-accent-pressed: #dc7c0c;
@@ -76,6 +77,6 @@
 :root[data-accent-theme='purple'] {
   --color-accent: #9b7bff;
   --color-accent-hover: #ae93ff;
-  --color-accent-pressed: #8261e6;
+  --color-accent-pressed: #8b6bef;
   --color-accent-ink: #160f29;
 }

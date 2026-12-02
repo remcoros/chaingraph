@@ -222,6 +222,7 @@ export class WorkspaceStore {
     if (!currentEntry) throw new Error('Saved workspace changed; reload before unlocking.');
     entry = currentEntry;
     const data = await this.persistence.load(entry, password, signal);
+    signal?.throwIfAborted();
     // Legacy or stale index labels are migrated from the authenticated workspace on save.
     this.add(data, password, entry.publicName === data.name);
   };
@@ -260,6 +261,7 @@ export class WorkspaceStore {
         carryScanMetadata(carryAcceptedObservations(snapshot, current.data, data), data),
         current.data,
         data,
+        snapshot.chainData.transactions,
       );
       return {
         ...entry,
@@ -282,6 +284,25 @@ export class WorkspaceStore {
     };
     // Observations are not user edits. Carry accepted deltas through both bounded
     // history stacks so Undo/Redo never silently rolls back a refresh.
+    let history: UndoEntry[];
+    if (!undo) history = current.history.map(carryPresentation);
+    else if (coalesce)
+      history = current.history.map((entry, index) =>
+        index === current.history.length - 1
+          ? {
+              ...entry,
+              description: description ?? describeWorkspaceChange(entry.workspace, data),
+            }
+          : entry,
+      );
+    else
+      history = [
+        ...current.history.slice(-14),
+        {
+          workspace: current.data,
+          description: description ?? describeWorkspaceChange(current.data, data),
+        },
+      ];
     this.patch({
       unlocked: this.state.unlocked.map((s) =>
         s !== current
@@ -292,25 +313,7 @@ export class WorkspaceStore {
               editGroup,
               revision: s.revision + 1,
               undoRevision: s.undoRevision + (undo && !coalesce ? 1 : 0),
-              history: undo
-                ? coalesce
-                  ? s.history.map((entry, index) =>
-                      index === s.history.length - 1
-                        ? {
-                            ...entry,
-                            description:
-                              description ?? describeWorkspaceChange(entry.workspace, data),
-                          }
-                        : entry,
-                    )
-                  : [
-                      ...s.history.slice(-14),
-                      {
-                        workspace: s.data,
-                        description: description ?? describeWorkspaceChange(s.data, data),
-                      },
-                    ]
-                : s.history.map(carryPresentation),
+              history,
               redoHistory: undo ? [] : s.redoHistory.map(carryPresentation),
             },
       ),
@@ -375,7 +378,7 @@ export class WorkspaceStore {
   pauseAutosave = (id: string, paused: boolean) => {
     if (paused)
       this.patchUnlocked(id, (entry) =>
-        entry.autosavePaused ? entry : { ...entry, autosavePaused: true },
+        entry.locking || entry.autosavePaused ? entry : { ...entry, autosavePaused: true },
       );
     else {
       this.resumeAutosave(id);
@@ -472,8 +475,6 @@ export class WorkspaceStore {
   lock = (id: string): Promise<void> => {
     const pending = this.locking.get(id);
     if (pending) return pending;
-    // No state callbacks are queued: all earlier edits are already in state.
-    this.patchUnlocked(id, (entry) => ({ ...entry, locking: true }));
     const operation = Promise.resolve()
       .then(async () => {
         await this.persist(id);
@@ -496,6 +497,7 @@ export class WorkspaceStore {
         this.patchUnlocked(id, (entry) => (entry.locking ? { ...entry, locking: false } : entry));
       });
     this.locking.set(id, operation);
+    this.patchUnlocked(id, (entry) => ({ ...entry, locking: true }));
     return operation;
   };
 }

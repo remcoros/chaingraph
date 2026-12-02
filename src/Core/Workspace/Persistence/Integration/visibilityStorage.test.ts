@@ -8,8 +8,8 @@ import {
 import { createBrowserWorkspaceStore } from './workspaceStoreFixture';
 
 const id = `out:${'1'.repeat(64)}:0`;
-describe('visibility undo and saved view interactions', () => {
-  it('retains exact graph removal undo through camera and selection autosaves', () => {
+describe('visibility undo and in-memory view interactions', () => {
+  it('retains exact graph removal undo through quiet camera and selection updates', () => {
     const store = createBrowserWorkspaceStore({
       storage: { getItem: () => null, setItem: () => {} },
     });
@@ -44,7 +44,7 @@ describe('visibility undo and saved view interactions', () => {
     expect(restored.view.selectionId).toBe(id);
     expect(restored.view.graphSnapshot?.camera.position.z).toBe(200);
   });
-  it('retains hide and show-all undo through selection and filter autosave', () => {
+  it('retains hide and show-all undo through quiet selection and filter updates', () => {
     const store = createBrowserWorkspaceStore({
       storage: { getItem: () => null, setItem: () => {} },
     });

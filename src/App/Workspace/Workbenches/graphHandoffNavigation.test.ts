@@ -81,13 +81,15 @@ describe('finding navigation using loaded evidence', () => {
 
   it('prefers a visible requested target without mutating manual hiding', () => {
     const workspace = fixture();
-    workspace.view.hiddenNodeIds = [outpointReference(parent, 0)];
+    const manuallyHidden = outpointReference(parent, 0);
+    workspace.view.hiddenNodeIds = [manuallyHidden];
     const target = resolveGraphHandoff(workspace, [
       outpointReference(parent, 0),
       outpointReference(child, 0),
     ])!;
     expect(target.selectedId).toBe(outpointReference(child, 0));
-    expect(target.workspace.view.hiddenNodeIds).toEqual(workspace.view.hiddenNodeIds);
+    expect(target.workspace.view.hiddenNodeIds).toEqual([manuallyHidden]);
+    expect(workspace.view.hiddenNodeIds).toEqual([manuallyHidden]);
   });
 });
 

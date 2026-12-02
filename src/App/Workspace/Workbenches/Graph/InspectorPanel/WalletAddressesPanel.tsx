@@ -59,7 +59,7 @@ export function WalletAddressesPanel({
       </div>
       <p className="small muted">{addresses.length} discovered addresses · receive then change</p>
       <p className="small muted">Output counts use loaded transactions, including spent outputs.</p>
-      {!wallet.scanComplete && (
+      {wallet.scanComplete === false && (
         <p className="small muted">Partial wallet scan. More addresses may exist.</p>
       )}
       <input

@@ -17,7 +17,14 @@ import type { WorkspaceCore } from '../../workspaceCore';
 import { createWorkspace } from '../../../../Core/Workspace/createWorkspace';
 import { WorkspaceStore } from '../../../../Core/Workspace/Session/WorkspaceStore';
 import { createChainDataAcquisition } from '../../../../Core/Workspace/Session/chainDataAcquisition';
-import { PUBLIC_ZPUB } from '../../../../../tests/fixtures/bitcoin';
+import {
+  PUBLIC_ZPUB,
+  RECEIVE_ADDRESS,
+  TX_FUNDING,
+  TX_SPENDING,
+  transactions,
+} from '../../../../../tests/fixtures/bitcoin';
+import { addressToScriptHash } from '../../../../Core/Bitcoin/scripts';
 import { WalletReviewPanel } from './Review/WalletReviewPanel';
 import type { AnalysisScan } from '../../../../Core/Workspace/Analysis/analysisScan';
 
@@ -103,7 +110,9 @@ it('clears a retried refresh notice without reviving a same-name manual analysis
   expect(within(header()).queryByRole('status')).toBeNull();
   consumer.rerender(panel(firstId));
   fireEvent.click(within(header()).getByRole('button', { name: /retry/i }));
-  await waitFor(() => expect(view.result.current.refresh.error).toBe(''));
+  await waitFor(() =>
+    expect(view.result.current.refresh).toMatchObject({ error: '', loading: false }),
+  );
   expect(view.refresh).toHaveBeenCalledTimes(2);
   expect(view.refresh.mock.calls[1][0].id).toBe(firstId);
   consumer.rerender(panel(firstId));
@@ -199,7 +208,20 @@ function fixture(initial = { ready: true, busy: false, walletId: firstId }) {
 
 describe('automatic wallet refresh', () => {
   it('refreshes every wallet sequentially with the selected wallet first, and does not repeat on presentation edits', async () => {
-    const view = fixture({ ready: true, busy: false, walletId: secondId });
+    const view = fixture({ ready: true, busy: true, walletId: secondId });
+    const refresh = view.refresh.getMockImplementation()!;
+    let finishFirst!: () => void;
+    const first = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
+    view.refresh.mockImplementationOnce(async (...args) => {
+      await first;
+      return refresh(...args);
+    });
+    view.rerender({ ready: true, busy: false, walletId: secondId });
+    await waitFor(() => expect(view.refresh).toHaveBeenCalledOnce());
+    expect(view.refresh.mock.calls[0][0].id).toBe(secondId);
+    await act(async () => finishFirst());
     await waitFor(() => expect(view.refresh).toHaveBeenCalledTimes(2));
     expect(view.refresh.mock.calls.map(([wallet]) => wallet.id)).toEqual([secondId, firstId]);
     await act(async () =>
@@ -239,6 +261,28 @@ describe('automatic wallet refresh', () => {
     await waitFor(() => expect(view.refresh).toHaveBeenCalledTimes(1));
     expect(view.refresh.mock.calls[0][0].id).toBe(importedId);
   });
+  it('retains the completed wallet result when independent watched-address polling fails', async () => {
+    const view = fixture({ ready: true, busy: true, walletId: firstId });
+    const watch = vi
+      .spyOn(view.acquisition.observe, 'watchedAddresses')
+      .mockRejectedValue(new Error('Synthetic watched address failure'));
+    await act(async () =>
+      view.store.getUnlocked(view.workspace.id)!.edit((workspace) => ({
+        ...workspace,
+        chainData: { ...workspace.chainData, watchedAddresses: [RECEIVE_ADDRESS] },
+      })),
+    );
+    view.rerender({ ready: true, busy: false, walletId: firstId });
+    await waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    expect(view.result.current.coinChecks[secondId]?.wallet.id).toBe(secondId);
+    expect(view.result.current.refresh).toMatchObject({
+      walletId: secondId,
+      loading: false,
+      error: '',
+    });
+    expect(view.result.current.refresh.message).not.toContain('Synthetic watched address failure');
+  });
+
   it('pauses hidden tabs and resumes when visible without overlapping runs', async () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     const view = fixture();
@@ -263,6 +307,65 @@ describe('automatic wallet refresh', () => {
     await waitFor(() => expect(view.refresh).toHaveBeenCalledTimes(4));
   });
 });
+
+it.each(['manual', 'automatic'])(
+  'keeps the %s refresh failure visible when an in-flight transaction finishes late',
+  async (mode) => {
+    vi.useFakeTimers();
+    const view = fixture({ ready: true, busy: true, walletId: firstId });
+    view.refresh.mockRestore();
+    await act(async () => {
+      view.result.current.setGapLimit(1);
+      view.result.current.setAddressesPerBranch(3);
+    });
+
+    const historyHash = addressToScriptHash(RECEIVE_ADDRESS, 'mainnet');
+    let replyLate!: () => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, options?: RequestInit) => {
+        const { method, params } = JSON.parse(String(options?.body)) as {
+          method: string;
+          params: string[];
+        };
+        if (method === 'blockchain.scripthash.get_history')
+          return Response.json({
+            result:
+              params[0] === historyHash
+                ? [
+                    { tx_hash: TX_FUNDING, height: 100 },
+                    { tx_hash: TX_SPENDING, height: 101 },
+                  ]
+                : [],
+          });
+        if (method === 'getrawtransaction' && params[0] === TX_FUNDING)
+          return Response.json({ error: 'Synthetic rate limit' }, { status: 429 });
+        if (method === 'getrawtransaction' && params[0] === TX_SPENDING)
+          return new Promise<Response>((resolve) => {
+            replyLate = () => resolve(Response.json({ result: transactions[TX_SPENDING] }));
+          });
+        throw new Error('Unexpected public fixture request');
+      }),
+    );
+
+    await act(async () => {
+      if (mode === 'automatic') view.rerender({ ready: true, busy: false, walletId: firstId });
+      else void view.result.current.run(view.workspace.wallets.definitions[0]);
+    });
+    expect(view.result.current.refresh).toMatchObject({
+      walletId: firstId,
+      loading: false,
+      error: 'Synthetic rate limit',
+    });
+    const failed = view.result.current.refresh;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+      replyLate();
+    });
+    expect(view.result.current.refresh).toEqual(failed);
+    expect(view.store.getUnlocked(view.workspace.id)!.data.chainData.transactions).toEqual({});
+  },
+);
 
 it('uses a 60-second cadence and applies a saved interval without overlapping or restarting completed work', async () => {
   vi.useFakeTimers();

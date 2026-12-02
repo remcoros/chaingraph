@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, renderHook, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useDialogFocus } from './useDialogFocus';
 
@@ -20,17 +20,31 @@ it('closes only the topmost dialog when Escape is pressed', () => {
 function FocusFixture({
   trapFocus = true,
   onClose = () => {},
+  busy = false,
 }: {
   trapFocus?: boolean;
   onClose?: () => void;
+  busy?: boolean;
 }) {
   const focus = useDialogFocus(onClose, '[data-return-focus]', trapFocus);
   return (
     <div ref={focus}>
       <button type="button">Dialog action</button>
+      {busy && <textarea disabled aria-label="Description" />}
     </div>
   );
 }
+
+it('keeps focus in a busy dialog with one enabled action', () => {
+  render(<FocusFixture busy />);
+  const action = screen.getByRole('button', { name: 'Dialog action' });
+  const description = screen.getByRole('textbox', { name: 'Description' });
+  for (const element of [action, description])
+    Object.defineProperty(element, 'offsetParent', { value: document.body });
+  expect(document.activeElement).toBe(action);
+  expect(fireEvent.keyDown(action, { key: 'Tab' })).toBe(false);
+  expect(document.activeElement).toBe(action);
+});
 
 it.each(['body', 'documentElement'] as const)(
   'uses the fallback when the captured active element is %s',

@@ -47,7 +47,7 @@ it('dates only an exact coin check and does not carry a conflicting block timest
 
   props.workspace.chainData.addressUtxos[derived.address] = {
     network: 'mainnet',
-    utxos: [],
+    utxos: [{ ...coin, vout: 1 }],
     checkedAt: '2026-10-12T14:00:00Z',
   };
   props.workspace.chainData.transactions[txid].status = {
@@ -151,6 +151,7 @@ it('uses the newest address check, includes pending changes, and rejects another
     within(facts).getByLabelText('Balance').querySelector('.bitcoin-amount')!.getAttribute('title'),
   ).toBeNull();
   expect(within(facts).queryByTitle('0 sats')).toBeNull();
+  props.workspace.chainData.addressBalances[address].confirmedSats = 5_000;
   props.workspace.chainData.addressBalances[address].network = 'testnet4';
   props.workspace.chainData.addressUtxos[address].network = 'testnet4';
   view.rerender(<WalletItemDetail {...props} onDecide={vi.fn()} />);
@@ -206,6 +207,36 @@ it('groups transaction inputs and outputs in one disclosure and preserves per-ou
   expect(within(outputs).getAllByRole('button', { name: 'Copy outpoint' })).toHaveLength(
     transaction.vout.length,
   );
+});
+
+it('takes the wallet accounting action to the transaction inputs with flow open', () => {
+  const props = fixture();
+  props.workspace.chainData.transactions = structuredClone(transactions);
+  props.row = {
+    ...props.row,
+    nodeId: `tx:${TX_SPENDING}`,
+    txid: TX_SPENDING,
+    identifier: TX_SPENDING,
+    contextTransactionIds: [TX_SPENDING],
+    walletTransaction: {
+      txid: TX_SPENDING,
+      transaction: props.workspace.chainData.transactions[TX_SPENDING],
+      direction: 'unknown',
+      mempool: false,
+      missingInputCount: 1,
+    },
+  };
+  props.selectionIndex = buildWalletSelectionIndex(props.workspace);
+  render(<WalletItemDetail {...props} onDecide={vi.fn()} />);
+  const flow = screen.getByRole('group', { name: 'Transaction flow' });
+  const summary = flow.querySelector('summary')!;
+  fireEvent.click(summary);
+  expect(within(flow).queryByRole('figure')).toBeNull();
+  const accounting = screen.getByRole('group', { name: 'Wallet accounting' });
+  fireEvent.click(accounting.querySelector('summary')!);
+  fireEvent.click(within(accounting).getByRole('button', { name: /view inputs/i }));
+  expect(within(flow).getByRole('figure')).toBeTruthy();
+  expect(document.activeElement).toBe(summary);
 });
 
 function fixture() {

@@ -6,10 +6,14 @@
   line-height: 1.5;
   color: var(--color-muted);
 }
-.transaction-block-time time {
+.transaction-block-time-part {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
-.transaction-block-time-separated > .transaction-block-time-separator {
+.transaction-block-time-separated .transaction-block-time-separator {
   margin-inline: 6px;
 }
 .graph-card-facts dd > .transaction-block-time,

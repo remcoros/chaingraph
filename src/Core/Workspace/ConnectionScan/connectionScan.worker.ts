@@ -3,14 +3,13 @@ import type { ScanWorkerInput, ScanWorkerOutput } from './connectionScanProtocol
 const controller = new AbortController();
 let started = false;
 let sequence = 0;
-const pending = new Map<
-  number,
-  {
-    resolve: (value: Extract<ScanWorkerInput, { type: 'neighbors' }>) => void;
-    reject: (error: unknown) => void;
-  }
->();
+type NeighborReply = Extract<ScanWorkerInput, { type: 'neighbors' }>;
+const pending = new Map<number, (reply: NeighborReply) => void>();
 const send = (message: ScanWorkerOutput) => self.postMessage(message);
+self.onmessageerror = () => {
+  controller.abort();
+  send({ type: 'error' });
+};
 self.onmessage = (event: MessageEvent<ScanWorkerInput>) => {
   const message = event.data;
   if (message.type === 'cancel') {
@@ -18,7 +17,7 @@ self.onmessage = (event: MessageEvent<ScanWorkerInput>) => {
     return;
   }
   if (message.type === 'neighbors') {
-    pending.get(message.id)?.resolve(message);
+    pending.get(message.id)?.(message);
     return;
   }
   if (started) return;
@@ -31,24 +30,27 @@ self.onmessage = (event: MessageEvent<ScanWorkerInput>) => {
     resolveNeighbors: async (nodeId, direction, budget, signal): Promise<ScanNeighbors> => {
       signal.throwIfAborted();
       const id = ++sequence;
-      const response = await new Promise<Extract<ScanWorkerInput, { type: 'neighbors' }>>(
-        (resolve, reject) => {
-          const abort = () => {
-            pending.delete(id);
-            reject(new DOMException('Scan cancelled.', 'AbortError'));
-          };
-          pending.set(id, {
-            resolve: (value) => {
-              signal.removeEventListener('abort', abort);
-              pending.delete(id);
-              resolve(value);
-            },
-            reject,
-          });
-          signal.addEventListener('abort', abort, { once: true });
+      const response = await new Promise<NeighborReply>((resolve, reject) => {
+        const cleanup = () => {
+          pending.delete(id);
+          signal.removeEventListener('abort', abort);
+        };
+        const abort = () => {
+          cleanup();
+          reject(new DOMException('Scan cancelled.', 'AbortError'));
+        };
+        pending.set(id, (value) => {
+          cleanup();
+          resolve(value);
+        });
+        signal.addEventListener('abort', abort, { once: true });
+        try {
           send({ type: 'resolve', id, nodeId, direction, examinedTxids: budget.examinedTxids });
-        },
-      );
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
+      });
       for (const txid of response.examinedTxids) budget.examine(txid);
       if (
         response.error === 'transactions' ||

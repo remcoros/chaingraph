@@ -29,6 +29,8 @@ it('does not identify unsupported scripts, hidden P2SH contents, or contradictor
     analysisScriptType(output('0014' + 'ab'.repeat(20), 'witness_v1_taproot')),
   ).toBeUndefined();
   expect(analysisScriptType(output('5220' + 'ab'.repeat(32)))).toBeUndefined();
+  expect(analysisScriptType(output('51', 'witness_v0_keyhash'))).toBeUndefined();
+  expect(analysisScriptType(output(undefined, 'witness_v0_keyhash'))).toBe('P2WPKH');
   expect(analysisScriptType(output(undefined, 'invented_type'))).toBeUndefined();
   expect(analysisScriptType(output('a914' + 'ab'.repeat(20) + '87'))).toBe('P2SH');
   expect(analysisScriptType(output(undefined, 'multisig'))).toBe('bare multisig');

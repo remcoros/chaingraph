@@ -55,6 +55,16 @@ function spatialVolume(points: Position[]) {
   );
 }
 describe('grouped flow and generic compact layout', () => {
+  it('preserves a retained hub’s depth while placing new leaves in Flat', () => {
+    const graph = terminalTransaction(1, 1, 2);
+    const retained = { x: 10, y: 20, z: 90 };
+    graph.previous = [['transaction', retained]];
+    const result = new Map(compactLayout(graph).positions);
+    expect(result.get('transaction')).toEqual(retained);
+    expect(result.get('input-0')?.z).toBe(0);
+    expect(result.get('output-0')?.z).toBe(0);
+  });
+
   it.each([1, -1] as const)(
     'continues a rotated clicked branch in direction %d but keeps later side shells on world X',
     (side) => {

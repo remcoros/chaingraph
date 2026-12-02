@@ -141,9 +141,10 @@ npm run release -- abort 0.2.0
 ```
 
 The command first reports exactly what it will close or delete, then asks for
-`y/N` confirmation. It closes the open pull request, deletes the exact remote
-release branch, switches to and fast-forwards the default branch, and deletes
-the exact local release branch. The operation is resumable after partial
+`y/N` confirmation and rechecks the preparation. It closes the open pull
+request, switches to and fast-forwards the default branch, and deletes the
+reviewed local branch. It deletes the remote branch last, only if its tip
+still matches the reviewed commit. The operation is resumable after partial
 failure, and ignored artifacts are preserved.
 
 Abort refuses to proceed if the release pull request merged, a local or remote

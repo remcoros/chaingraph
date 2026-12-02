@@ -46,8 +46,7 @@ const metadata = {
 } as const;
 
 function webCrypto(): Crypto {
-  if (!globalThis.crypto?.subtle)
-    throw new Error('Workspace encryption requires HTTPS or localhost with Web Crypto support.');
+  if (!globalThis.crypto?.subtle) throw new WorkspaceCryptoError('crypto-unavailable');
   return globalThis.crypto;
 }
 
@@ -101,10 +100,13 @@ function decodeBase64(value: unknown, min: number, max: number): Uint8Array<Arra
     throw new WorkspaceCryptoError('invalid-envelope');
   }
   try {
-    const bytes = new Uint8Array(base64.decode(value));
-    if (bytes.length < min || bytes.length > max || base64.encode(bytes) !== value)
+    // @scure/base rejects noncanonical padding, including nonzero unused bits.
+    const bytes = base64.decode(value);
+    if (bytes.length < min || bytes.length > max)
       throw new WorkspaceCryptoError('invalid-envelope');
-    return bytes;
+    return bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : new Uint8Array(bytes);
   } catch {
     throw new WorkspaceCryptoError('invalid-envelope');
   }
@@ -152,10 +154,11 @@ function parseEnvelope(input: unknown): {
   ciphertext: Uint8Array<ArrayBuffer>;
 } {
   assertEnvelopeHeader(input);
-  const salt = decodeBase64(input.salt, 16, 16);
-  const iv = decodeBase64(input.iv, 12, 12);
-  const ciphertext = decodeBase64(input.ciphertext, 17, MAX_WORKSPACE_BYTES + 16);
-  return { envelope: input, salt, iv, ciphertext };
+  const envelope = { ...input };
+  const salt = decodeBase64(envelope.salt, 16, 16);
+  const iv = decodeBase64(envelope.iv, 12, 12);
+  const ciphertext = decodeBase64(envelope.ciphertext, 17, MAX_WORKSPACE_BYTES + 16);
+  return { envelope, salt, iv, ciphertext };
 }
 
 /** Caller persists only this envelope. Never store the password or the decrypted data. */
@@ -164,6 +167,7 @@ export async function encryptWorkspace(
   password: string,
   timings?: WorkspaceCryptoTimings,
 ): Promise<EncryptedEnvelope> {
+  const crypto = webCrypto();
   passwordBytes(password, true).fill(0);
   let started = performance.now();
   const json = JSON.stringify(data);
@@ -184,8 +188,8 @@ export async function encryptWorkspace(
       timings.compressionMs = performance.now() - started;
       timings.encodedBytes = payload.byteLength;
     }
-    const salt = webCrypto().getRandomValues(new Uint8Array(16));
-    const iv = webCrypto().getRandomValues(new Uint8Array(12));
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
     const envelope: EncryptedEnvelope = {
       ...metadata,
       version: 2,
@@ -198,7 +202,7 @@ export async function encryptWorkspace(
     const key = await deriveKey(password, salt, true);
     if (timings) timings.kdfMs = performance.now() - started;
     started = performance.now();
-    const encrypted = await webCrypto().subtle.encrypt(
+    const encrypted = await crypto.subtle.encrypt(
       { name: 'AES-GCM', iv, additionalData: associatedData(envelope), tagLength: 128 },
       key,
       payload,

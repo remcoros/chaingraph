@@ -2,6 +2,7 @@ import type { Workspace } from '../../workspace';
 import { decodeWorkspaceDocument, parseWorkspace } from './parseWorkspace';
 import { migrateWorkspace } from '../Migrations/workspaceMigrations';
 import { decryptWorkspace, encryptWorkspace, MAX_ENCRYPTED_FILE_BYTES } from './encryptedEnvelope';
+import { WorkspaceCryptoError } from './workspaceCodecError';
 
 /** Validate without dropping fields when serializing a locally edited workspace. */
 export async function validateAndEncryptWorkspace(
@@ -44,8 +45,19 @@ export async function validateAndEncryptWorkspace(
 /** Blob text/JSON, authentication, expansion, migration and wallet verification run in the worker. */
 export async function decryptAndValidateWorkspace(input: unknown, password: string) {
   if (input instanceof Blob) {
-    if (input.size > MAX_ENCRYPTED_FILE_BYTES) throw new Error('Workspace file is too large.');
-    input = JSON.parse(await input.text());
+    if (input.size > MAX_ENCRYPTED_FILE_BYTES)
+      throw new WorkspaceCryptoError('encrypted-file-limit');
+    let text: string;
+    try {
+      text = await input.text();
+    } catch {
+      throw new WorkspaceCryptoError('file-read-failed');
+    }
+    try {
+      input = JSON.parse(text);
+    } catch {
+      throw new WorkspaceCryptoError('invalid-envelope');
+    }
   }
   return parseWorkspace(await decryptWorkspace(input, password));
 }

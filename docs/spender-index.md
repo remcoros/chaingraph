@@ -58,9 +58,11 @@ Behaviour that shapes the integration:
 is advertised in `/api/networks` as configuration, not health. The server
 allowlists only the fixed options, 1 to 500 canonical deduplicated outpoints
 with non-negative 32-bit indexes, validates that reply rows correlate exactly,
-and raises that network's request body limit from 16 KiB to 64 KiB. Failures
-start a 30-second per-network cooldown; nothing else is retained. No
-`getindexinfo` polling is added because the lookup itself checks readiness.
+and raises the shared API request body limit from 16 KiB to 64 KiB when any
+network is opted in. A failed index RPC or invalid reply starts a 30-second
+per-network cooldown. Chain
+checks, queue admission and response size limits apply only to the current
+request. The lookup itself checks readiness.
 
 In the browser, `fetchIndexedSpenders` re-validates correlation, deduplicates
 spending IDs, reuses loaded transactions and verifies that every downloaded

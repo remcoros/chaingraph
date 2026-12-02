@@ -88,6 +88,30 @@ describe('bounded endpoint recheck', () => {
       vi.useRealTimers();
     }
   });
+  it('settles a recheck at the deadline even if its resolver ignores cancellation', async () => {
+    vi.useFakeTimers();
+    try {
+      const input = options();
+      input.run = { ...run, settings: { ...run.settings, maxMilliseconds: 100 } };
+      const resolveNeighbors = vi.fn(() => new Promise<never>(() => {}));
+      const pending = retryConnectionScanResult(input, () => ({ evidence: {}, resolveNeighbors }));
+      const assertion = expect(pending).rejects.toMatchObject({ reason: 'time' });
+      await vi.advanceTimersByTimeAsync(100);
+      await assertion;
+      expect(resolveNeighbors).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('settles a nonresponsive resolver when its workspace scope closes', async () => {
+    const input = options();
+    const resolveNeighbors = vi.fn(() => new Promise<never>(() => {}));
+    const pending = retryConnectionScanResult(input, () => ({ evidence: {}, resolveNeighbors }));
+    await Promise.resolve();
+    input.scope.close();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(resolveNeighbors).toHaveBeenCalledOnce();
+  });
   it('rechecks exactly one endpoint and retains path proof without the explored neighbor', async () => {
     const resolveNeighbors = vi.fn(async (_nodeId: string) => ({ nodeIds: [`tx:${id(2)}`] }));
     const factory = vi.fn((_options: { refresh?: boolean }) => ({

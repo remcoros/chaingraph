@@ -49,9 +49,18 @@ function pruneRemovedGraphMembership(before: Workspace, after: Workspace): Works
   for (const node of previousGraph.nodes)
     if (!remaining.has(node.id)) noLongerAdmitted.add(node.id);
   const graphNodeIds = admitted.filter((id) => !noLongerAdmitted.has(id));
-  return graphNodeIds.length === admitted.length
+  const filters = after.view.filters;
+  const lostFocus = filters?.focus && noLongerAdmitted.has(filters.focus.id);
+  return graphNodeIds.length === admitted.length && !lostFocus
     ? after
-    : { ...after, view: { ...after.view, graphNodeIds } };
+    : {
+        ...after,
+        view: {
+          ...after.view,
+          graphNodeIds,
+          ...(lostFocus ? { filters: { ...filters, focus: undefined } } : {}),
+        },
+      };
 }
 
 /** Publish data removal and its Graph-specific orphan cleanup in one workspace edit. */

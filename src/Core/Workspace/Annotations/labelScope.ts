@@ -1,4 +1,5 @@
 import { parseExtendedPublicKey } from '../../Bitcoin';
+import { indexPreviousOutputs, type PreviousOutputIndex } from '../../ChainData';
 import type { Workspace } from '../workspace';
 import { buildWalletMatches, type WalletMatchSubject } from '../Wallets/walletMatches';
 
@@ -70,24 +71,32 @@ export function labelScopeIds(
   ]);
 }
 
-export function knownLabelReference(
+export function createKnownLabelReference(
   workspace: Workspace,
-  id: string,
   matcher = createLabelKeyMatcher(workspace),
-): boolean {
-  if (id.startsWith('tx:')) return Boolean(workspace.chainData.transactions[id.slice(3)]);
-  if (id.startsWith('out:')) {
-    const [txid, index] = id.slice(4).split(':');
-    return Boolean(
-      workspace.chainData.transactions[txid]?.vout.some((output) => output.n === Number(index)),
-    );
-  }
-  if (id.startsWith('addr:'))
-    return (
-      workspace.wallets.definitions.some((wallet) =>
-        wallet.addresses.some((address) => address.address === id.slice(5)),
-      ) || workspace.chainData.watchedAddresses.includes(id.slice(5))
-    );
-  if (id.startsWith('xpub:')) return matcher.matching(id.slice(5)).length > 0;
-  return false;
+) {
+  let prevouts: PreviousOutputIndex | undefined;
+  return (id: string): boolean => {
+    if (id.startsWith('tx:')) return Boolean(workspace.chainData.transactions[id.slice(3)]);
+    if (id.startsWith('out:')) {
+      const [txid, outputIndex] = id.slice(4).split(':');
+      if (
+        workspace.chainData.transactions[txid]?.vout[Number(outputIndex)]?.n === Number(outputIndex)
+      )
+        return true;
+      prevouts ??= indexPreviousOutputs({
+        network: workspace.network,
+        transactions: workspace.chainData.transactions,
+      });
+      return prevouts.get(id.slice(4))?.status === 'attached';
+    }
+    if (id.startsWith('addr:'))
+      return (
+        workspace.wallets.definitions.some((wallet) =>
+          wallet.addresses.some((address) => address.address === id.slice(5)),
+        ) || workspace.chainData.watchedAddresses.includes(id.slice(5))
+      );
+    if (id.startsWith('xpub:')) return matcher.matching(id.slice(5)).length > 0;
+    return false;
+  };
 }

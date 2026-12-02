@@ -46,9 +46,10 @@ PSBT, signing or broadcast, and never claims a privacy score.
 Counterparty labels such as "Exchange A withdrawal" are personal annotations on a
 receipt. They do not attribute address ownership, and labelling one output never
 implies the other outputs of that transaction belong to the same party. No
-public entity or exchange dataset is consulted or bundled. Review decisions and
-tags are Chaingraph-specific encrypted data and are deliberately not exported as
-BIP329 records; BIP329 carries labels only.
+public entity or exchange dataset is consulted or bundled. The BTCPay Server
+and Bitcoin Keeper BIP329 export profiles can carry tags in label records.
+Export options can also include tag names as part of plaintext label text. Use
+an encrypted workspace export to preserve review decisions and all annotations.
 
 ## Sources
 

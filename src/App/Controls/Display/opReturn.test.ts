@@ -1,6 +1,9 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { decodeOpReturn } from './opReturn';
+import { OpReturnData } from './OpReturnData';
 
 const utf8 = (value: string) => bytesToHex(new TextEncoder().encode(value));
 function push(hex: string): string {
@@ -49,6 +52,27 @@ describe('OP_RETURN display decoding', () => {
     }
   });
 
+  it('decodes a PUSHDATA4 payload longer than one byte can describe', () => {
+    const text = 'A'.repeat(256);
+    const hex = utf8(text);
+    expect(decodeOpReturn(`6a4e00010000${hex}`)).toMatchObject({
+      display: text,
+      byteLength: 256,
+    });
+  });
+
+  it.each(['01010000', '01000100', '01000001'])(
+    'rejects a truncated PUSHDATA4 push when a high byte is present: %s',
+    (length) => {
+      const tail = `4e${length}41`;
+      expect(decodeOpReturn(`6a${tail}`)).toMatchObject({
+        format: 'hex',
+        hex: tail,
+        warning: expect.stringContaining('Truncated'),
+      });
+    },
+  );
+
   it.each(['6a4c', '6a4d01', '6a4e010000', '6a0341', '6a4effffffff'])(
     'keeps malformed push bytes as hex: %s',
     (hex) => {
@@ -95,18 +119,28 @@ describe('OP_RETURN display decoding', () => {
     });
   });
 
-  it('retains HTML-shaped content as plain text for React to escape', () => {
-    const text = '<img src=x onerror=alert(1)>';
-    expect(decodeOpReturn(`6a${push(utf8(text))}`)?.display).toBe(text);
+  it('renders markup-shaped payloads as text in the disclosure', () => {
+    const text = '<mark>chain data</mark>';
+    const hex = `6a${push(utf8(text))}`;
+    expect(decodeOpReturn(hex)?.display).toBe(text);
+    const html = renderToStaticMarkup(createElement(OpReturnData, { hex }));
+    expect(html).toContain('&lt;mark&gt;chain data&lt;/mark&gt;');
+    expect(html).not.toContain('<mark');
   });
 
-  it('shortens by code point, retains full copyable data, and bounds script work', () => {
+  it('shortens by code point and retains full copyable data', () => {
     const text = '₿😀'.repeat(1000);
     const decoded = decodeOpReturn(`6a${push(utf8(text))}`)!;
     expect(decoded.preview).toBe(`OP_RETURN ${'₿😀'.repeat(36)}…`);
     expect(decoded.display).toBe(text);
     expect(decoded.byteLength).toBe(7000);
-    expect(decodeOpReturn(`6a${'00'.repeat(65_536)}`)).toMatchObject({
+  });
+
+  it('decodes a 64 KiB script and stops at one byte over the display limit', () => {
+    const payload = '41'.repeat(65_536 - 4);
+    const hex = `6a${push(payload)}`;
+    expect(decodeOpReturn(hex)).toMatchObject({ format: 'text', byteLength: 65_532 });
+    expect(decodeOpReturn(`${hex}00`)).toMatchObject({
       format: 'unavailable',
       hex: '',
       warning: expect.stringContaining('64 KiB'),

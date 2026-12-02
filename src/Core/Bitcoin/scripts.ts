@@ -31,14 +31,22 @@ export function inspectScript(hex: string | undefined): ScriptInspection {
   if (hex === undefined) return {};
   if (hex.length > 8_000_000 || !/^(?:[0-9a-fA-F]{2})*$/.test(hex))
     return { error: 'Invalid or oversized script hex.' };
-  try {
-    return { hex, asm: bitcoinScript.toASM(hexToBytes(hex)) || '(empty script)' };
-  } catch {
+  const chunks = bitcoinScript.decompile(hexToBytes(hex));
+  if (!chunks)
     return {
       hex,
       error: 'Malformed push data: opcodes cannot be decoded. Original hex is preserved.',
     };
-  }
+  if (!chunks.length) return { hex, asm: '(empty script)' };
+  return {
+    hex,
+    asm: chunks
+      .map((chunk) => {
+        if (typeof chunk !== 'number') return bytesToHex(chunk);
+        return bitcoinScript.OPS[chunk] ?? `OP_UNKNOWN(0x${chunk.toString(16).padStart(2, '0')})`;
+      })
+      .join(' '),
+  };
 }
 
 /** Encode an address as its exact locking script for this network. */
@@ -73,12 +81,9 @@ export function addressToScript(address: string, network: Network): Uint8Array {
 export function scriptToAddress(script: Uint8Array, network: Network): string | undefined {
   const net = bitcoinNetwork(network);
   const opcode = script[0];
-  const version =
-    opcode === 0
-      ? 0
-      : opcode !== undefined && opcode >= 0x51 && opcode <= 0x60
-        ? opcode - 0x50
-        : undefined;
+  let version: number | undefined;
+  if (opcode === 0) version = 0;
+  else if (opcode !== undefined && opcode >= 0x51 && opcode <= 0x60) version = opcode - 0x50;
   const length = script[1];
   if (
     version !== undefined &&

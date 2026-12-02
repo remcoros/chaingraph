@@ -4,12 +4,22 @@ import {
   TRANSACTION_BATCH_CONCURRENCY,
   type TransactionFetchHints,
 } from './transactionScheduler';
-import type { AddressBalanceObservation, AddressUtxoObservation } from './observations';
+import {
+  addressBalanceSats,
+  type AddressBalanceObservation,
+  type AddressUtxoObservation,
+} from './observations';
 import type { Transaction } from './transaction';
 import type { TransactionObservations } from './prevouts';
 import { validateTransactionAddresses } from './transactionValidation';
 import { withHistoryHeight } from './transactionStatus';
-import { type Network, outputScriptHash, addressToScriptHash } from '../Bitcoin';
+import {
+  type Network,
+  MAX_MONEY_SATS,
+  outpointKey,
+  outputScriptHash,
+  addressToScriptHash,
+} from '../Bitcoin';
 
 import { parseVerboseTransaction } from './verboseTransaction';
 export interface BackendStatus {
@@ -22,7 +32,6 @@ export interface HistoryEntry {
   tx_hash: string;
   height: number;
 }
-const MAX_MONEY_SATS = 2_100_000_000_000_000;
 const addressBalanceResponseSchema = z.object({
   confirmed: z.number().int().min(0).max(MAX_MONEY_SATS),
   unconfirmed: z.number().int().min(-MAX_MONEY_SATS).max(MAX_MONEY_SATS),
@@ -186,7 +195,7 @@ export async function backendStatus(
 // A block hash fixes its height. Keep only bounded immutable coordinates in
 // browser memory, never cached active-chain status or backend workspace state.
 const blockHeights = new Map<string, number>();
-type HeaderObservation = { height: number; active: boolean };
+type HeaderObservation = { height: number; active?: boolean };
 type HeaderRequest = {
   controller: AbortController;
   promise: Promise<HeaderObservation | undefined>;
@@ -210,9 +219,8 @@ async function fetchBlockHeight(
   signal.throwIfAborted();
   const key = `${network}:${hash}`;
   const cached = blockHeights.get(key);
-  // A spender block hint requires a fresh active-chain observation even when
-  // its immutable height is known. Other callers retain main's verbose guard.
-  if (!fresh && cached !== undefined) return { height: cached, active: true };
+  // Only callers with fresh Core verbose placement may use the immutable height alone.
+  if (!fresh && cached !== undefined) return { height: cached };
   let requests = headerRequests.get(owner);
   if (!requests) {
     requests = new Map();
@@ -391,15 +399,16 @@ async function fetchTransactionRequest(
       tx.status?.blockhash,
       signal,
       headerOwner,
-      blockhash !== undefined,
+      blockhash !== undefined || !fromCore,
     );
     signal?.throwIfAborted();
     if (header)
       return observed({
         ...tx,
-        status: header.active
-          ? { ...tx.status, kind: 'confirmed', blockHeight: header.height }
-          : { ...tx.status, kind: 'inactive', confirmations: -1, blockHeight: undefined },
+        status:
+          header.active === false
+            ? { ...tx.status, kind: 'inactive', confirmations: -1, blockHeight: undefined }
+            : { ...tx.status, kind: 'confirmed', blockHeight: header.height },
       });
   }
   if (historyHeight !== undefined && !(historyHeight <= 0 && (tx.status?.confirmations ?? 0) > 0)) {
@@ -462,13 +471,19 @@ export async function fetchHistory(
     data.some(
       (x) =>
         !x ||
+        typeof x.tx_hash !== 'string' ||
         !/^[0-9a-f]{64}$/.test(x.tx_hash) ||
         !Number.isInteger(x.height) ||
         x.height < -1 ||
         x.height > 0x7fffffff,
     )
   )
-    throw new Error('Invalid or oversized address history.');
+    throw new RpcError(
+      'Invalid or oversized address history.',
+      undefined,
+      undefined,
+      'invalid-response',
+    );
   return data;
 }
 export async function fetchAddressBalance(
@@ -485,12 +500,15 @@ export async function fetchAddressBalance(
   );
   const parsed = addressBalanceResponseSchema.safeParse(data);
   if (!parsed.success) throw new Error('Invalid address balance response.');
-  return {
+  const observation = {
     network,
     confirmedSats: parsed.data.confirmed,
     unconfirmedSats: parsed.data.unconfirmed,
     checkedAt: new Date().toISOString(),
   };
+  if (addressBalanceSats(observation) === undefined)
+    throw new Error('Invalid address balance response.');
+  return observation;
 }
 export async function fetchAddressUtxos(
   network: Network,
@@ -506,9 +524,17 @@ export async function fetchAddressUtxos(
   );
   const parsed = addressUtxoResponseSchema.safeParse(data);
   if (!parsed.success) throw new Error('Invalid address UTXO response.');
-  return {
+  const byPoint = new Map<string, (typeof parsed.data)[number]>();
+  for (const entry of parsed.data) {
+    const key = outpointKey(entry.tx_hash, entry.tx_pos);
+    const previous = byPoint.get(key);
+    if (previous && (previous.height !== entry.height || previous.value !== entry.value))
+      throw new Error('Invalid address UTXO response.');
+    byPoint.set(key, entry);
+  }
+  const observation = {
     network,
-    utxos: parsed.data.map((entry) => ({
+    utxos: Array.from(byPoint.values(), (entry) => ({
       txid: entry.tx_hash,
       vout: entry.tx_pos,
       valueSats: entry.value,
@@ -516,6 +542,9 @@ export async function fetchAddressUtxos(
     })),
     checkedAt: new Date().toISOString(),
   };
+  if (addressBalanceSats(observation) === undefined)
+    throw new Error('Invalid address UTXO response.');
+  return observation;
 }
 export async function mapLimit<T, R>(
   values: T[],
@@ -573,6 +602,7 @@ export async function loadAddress(
   const scope = fetchHints.scope ?? transactionScheduler.standalone;
   scope.beginObservation(fetchHints.observation!);
   const history = await fetchHistory(network, addressToScriptHash(address, network), signal);
+  signal?.throwIfAborted();
   const historyObservation = { source: 'electrum' as const, observedAt: new Date().toISOString() };
   const allIds = [...new Set(history.map((h) => h.tx_hash))];
   const heights = new Map(history.map((h) => [h.tx_hash, h.height]));
@@ -596,6 +626,7 @@ export async function loadAddress(
     TRANSACTION_BATCH_CONCURRENCY,
     async (id) => {
       const transaction = await fetchTransaction(network, id, signal, heights.get(id), fetchHints);
+      signal?.throwIfAborted();
       callbacks.onTransaction?.(transaction);
       onProgress?.({
         done: ++loaded,
@@ -605,6 +636,7 @@ export async function loadAddress(
       return transaction;
     },
   );
+  signal?.throwIfAborted();
   const requested = new Set(ids);
   for (const id of allIds) {
     if (!existing[id] || requested.has(id)) continue;
@@ -778,16 +810,19 @@ export async function fetchIndexedSpenders(
       group.push(row);
       groups.set(row.spendingtxid, group);
     }
-  const unresolved: SpendingOutpoint[] = [];
+  const rowsByPoint = new Map(rows.map((row) => [pointKey(row), row]));
+  const unresolved = new Map<string, SpendingOutpoint>();
+  const markUnresolved = ({ txid, vout }: SpendingOutpoint) => {
+    unresolved.set(pointKey({ txid, vout }), { txid, vout });
+  };
   const boundedGroups = [...groups].slice(0, 250);
   let inspected = 0;
-  for (const [, group] of [...groups].slice(250))
-    unresolved.push(...group.map(({ txid, vout }) => ({ txid, vout })));
+  for (const [, group] of [...groups].slice(250)) group.forEach(markUnresolved);
   await mapLimit(boundedGroups, TRANSACTION_BATCH_CONCURRENCY, async ([txid, group]) => {
     // Connection scans share this allowance with traversal and history fallback.
     // A declined candidate stays unresolved; thrown cancellation/deadline errors propagate.
     if (beforeInspect?.(txid) === false) {
-      unresolved.push(...group.map(({ txid, vout }) => ({ txid, vout })));
+      group.forEach(markUnresolved);
       return;
     }
     inspected++;
@@ -805,6 +840,10 @@ export async function fetchIndexedSpenders(
             true,
           );
           if (!header) throw new Error('Containing block unavailable.');
+          const previousStatus = tx.status;
+          const sameBlock =
+            previousStatus?.blockhash === blockhash &&
+            (previousStatus.kind === 'confirmed' || previousStatus.kind === 'inactive');
           tx = {
             ...tx,
             status: {
@@ -812,8 +851,8 @@ export async function fetchIndexedSpenders(
               blockhash,
               blockHeight: header.active ? header.height : undefined,
               confirmations: header.active ? undefined : -1,
-              blocktime: undefined,
-              time: undefined,
+              blocktime: sameBlock ? previousStatus.blocktime : undefined,
+              time: sameBlock ? previousStatus.time : undefined,
             },
           };
         } else {
@@ -849,8 +888,15 @@ export async function fetchIndexedSpenders(
         (blockhash
           ? tx.status?.blockhash !== blockhash || tx.status?.blockHeight === undefined
           : !(tx.status?.kind === 'mempool'))
-      )
-        unresolved.push(...group.map(({ txid, vout }) => ({ txid, vout })));
+      ) {
+        group.forEach(markUnresolved);
+        return;
+      }
+      for (const input of tx.vin) {
+        if (input.txid === undefined || input.vout === undefined) continue;
+        const row = rowsByPoint.get(pointKey({ txid: input.txid, vout: input.vout }));
+        if (row && row.spendingtxid !== tx.txid) markUnresolved(row);
+      }
     } catch (error) {
       signal?.throwIfAborted();
       if (
@@ -858,18 +904,17 @@ export async function fetchIndexedSpenders(
         ['backend-unavailable', 'rate-limited'].includes(classifyRpcFailure(error))
       )
         throw error;
-      unresolved.push(...group.map(({ txid, vout }) => ({ txid, vout })));
+      group.forEach(markUnresolved);
     }
   });
   signal?.throwIfAborted();
-  const unresolvedKeys = new Set(unresolved.map(pointKey));
   return {
-    exact: unresolved.length ? 'unavailable' : 'complete',
+    exact: unresolved.size ? 'unavailable' : 'complete',
     transactions: [...transactions.values()],
-    unresolved,
+    unresolved: [...unresolved.values()],
     inspected,
     unavailableTxids: [...groups]
-      .filter(([, group]) => group.some((row) => unresolvedKeys.has(pointKey(row))))
+      .filter(([, group]) => group.some((row) => unresolved.has(pointKey(row))))
       .map(([id]) => id),
   };
 }
@@ -933,6 +978,7 @@ export async function loadSpending(
       lookup: 'index',
       provenance: { exact: indexed.exact },
     };
+  const attemptedIndex = indexed !== undefined && indexed.exact !== 'not-configured';
   const outputs = selected;
   const hashes = outputs.map((output) => outputScriptHash(output, w.network));
   const scripts = [...new Set(hashes.filter((h): h is string => h !== undefined))];
@@ -956,11 +1002,7 @@ export async function loadSpending(
       signal?.throwIfAborted();
       if (classifyRpcFailure(error) === 'history-limit') {
         historyLimit = true;
-      } else if (
-        (!indexed || indexed.exact === 'not-configured') &&
-        !previousUnavailableTxids.length
-      )
-        throw error;
+      } else if (!attemptedIndex && !previousUnavailableTxids.length) throw error;
       failed++;
       return [];
     }
@@ -992,7 +1034,7 @@ export async function loadSpending(
           : await fetchTransaction(w.network, id, signal, heights.get(id), fetchHints);
       } catch (error) {
         signal?.throwIfAborted();
-        if (!indexed && !previousUnavailableTxids.length) throw error;
+        if (!attemptedIndex && !previousUnavailableTxids.length) throw error;
         failed++;
         return undefined;
       }
@@ -1014,22 +1056,18 @@ export async function loadSpending(
   ].filter((id) => !resolvedIds.has(id));
   failed += unavailableTxids.length;
   const exact = indexed?.exact ?? 'not-attempted';
-  const fallback = historyLimit
-    ? 'history-limit'
-    : nextOffset !== undefined || hashes.some((h) => h === undefined) || failed > 0
-      ? 'partial'
-      : 'complete';
+  const truncated = nextOffset !== undefined || hashes.some((h) => h === undefined) || failed > 0;
+  const coverage = truncated ? 'partial' : 'complete';
   return {
     transactions: [
       ...new Map([...(indexed?.transactions ?? []), ...matches].map((t) => [t.txid, t])).values(),
     ],
-    truncated: nextOffset !== undefined || hashes.some((h) => h === undefined) || failed > 0,
-    ...((indexed !== undefined && indexed.exact !== 'not-configured') ||
-    previousUnavailableTxids.length
+    truncated,
+    ...(attemptedIndex || previousUnavailableTxids.length
       ? { lookup: 'electrum-fallback' as const, ...(failed ? { failed } : {}) }
       : {}),
     ...(unavailableTxids.length ? { unavailableTxids } : {}),
     ...(!fallbackFailed && nextOffset !== undefined ? { nextOffset } : {}),
-    provenance: { exact, fallback },
+    provenance: { exact, fallback: historyLimit ? 'history-limit' : coverage },
   };
 }

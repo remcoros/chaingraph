@@ -248,7 +248,7 @@ describe('loaded graph filtering', () => {
       nodes: graph.nodes,
       links: [
         ...graph.links,
-        { id: 'dangling', source: 'missing-node', target: 'out:b:0', kind: 'spends' as const },
+        { id: 'dangling', source: 'out:b:0', target: 'tx:missing-node', kind: 'spends' as const },
       ],
     };
     const filtered = filterGraph(malformed, {
@@ -258,7 +258,7 @@ describe('loaded graph filtering', () => {
     });
     expect(ids(filtered)).toEqual(['tx:b', 'out:b:0']);
     expect(filtered.links.map((link) => link.id)).toEqual(['b-create']);
-    expect(ids(filterGraph(malformed, { spend: 'observed' }))).not.toContain('missing-node');
+    expect(ids(filterGraph(malformed, { spend: 'observed' }))).not.toContain('out:b:0');
   });
 
   it('isolates finding members, with optional nonmatching neighbors and a reversible empty filter', () => {

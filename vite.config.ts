@@ -5,10 +5,23 @@ const { version } = JSON.parse(readFileSync(new URL('./package.json', import.met
 const defaultSource = 'https://github.com/remcoros/chaingraph';
 const source = process.env.CHAINGRAPH_SOURCE_URL ?? defaultSource;
 const demo = process.env.CHAINGRAPH_DEMO === '1';
-if (source && !/^https:\/\/github\.com\/[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+\/?$/.test(source))
+const repository = /^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)\/?$/.exec(source);
+if (source && (!repository || repository.slice(1).some((part) => part === '.' || part === '..')))
   throw new Error('CHAINGRAPH_SOURCE_URL must be an HTTPS GitHub repository URL.');
+const base = process.env.CHAINGRAPH_BASE_PATH ?? (demo ? '/chaingraph/' : '/');
+if (demo && !/^\/(?!\/)[^\\?#\s]*$/.test(base))
+  throw new Error('CHAINGRAPH_BASE_PATH must be an absolute same-origin path for the static demo.');
+const proxy = demo
+  ? undefined
+  : {
+      '/api': {
+        target: process.env.CHAINGRAPH_PROXY_TARGET ?? 'http://127.0.0.1:3000',
+        // Preserve the browser-facing Host for the backend's same-origin checks.
+        changeOrigin: false,
+      },
+    };
 export default defineConfig({
-  base: process.env.CHAINGRAPH_BASE_PATH ?? (demo ? '/chaingraph/' : '/'),
+  base,
   plugins: [
     {
       name: 'static-demo-policy',
@@ -68,14 +81,7 @@ export default defineConfig({
       // for the completed write before invalidating and transforming for HMR.
       awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 25 },
     },
-    proxy: {
-      '/api': {
-        target: process.env.CHAINGRAPH_PROXY_TARGET ?? 'http://127.0.0.1:3000',
-        // Preserve the browser-facing Host so the backend can validate the
-        // same-origin request on a separate local preview port.
-        changeOrigin: false,
-      },
-    },
+    proxy,
   },
   build: {
     outDir: demo ? 'dist-demo' : 'dist',
@@ -108,15 +114,6 @@ export default defineConfig({
     assetsInlineLimit: (filePath: string) =>
       /templateData\/.*\.json$/.test(filePath) ? false : undefined,
   },
-  // `vite preview` does not inherit `server.proxy`. Mirror it so a production
-  // build can be exercised against a local backend the same way the dev server
-  // is.
-  preview: {
-    proxy: {
-      '/api': {
-        target: process.env.CHAINGRAPH_PROXY_TARGET ?? 'http://127.0.0.1:3000',
-        changeOrigin: false,
-      },
-    },
-  },
+  // `vite preview` does not inherit `server.proxy`.
+  preview: { proxy },
 });

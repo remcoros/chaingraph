@@ -15,7 +15,7 @@ export function WalletDialog({
   onClose,
 }: {
   network: Network;
-  onAdd: (w: Wallet) => void;
+  onAdd: (w: Wallet) => string | undefined;
   onClose: () => void;
 }) {
   const [name, setName] = useState('Personal wallet');
@@ -51,7 +51,7 @@ export function WalletDialog({
           }
           try {
             deriveAddresses(key.trim(), network, script, 0, 0, 1);
-            onAdd({
+            const issue = onAdd({
               id: crypto.randomUUID(),
               name: name.trim(),
               key: key.trim(),
@@ -59,6 +59,10 @@ export function WalletDialog({
               color: '#f7931a',
               addresses: [],
             });
+            if (issue) {
+              setError(issue);
+              return;
+            }
             onClose();
           } catch (e) {
             setError(e instanceof Error ? e.message : 'Could not import wallet.');

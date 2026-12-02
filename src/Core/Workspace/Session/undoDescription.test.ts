@@ -97,6 +97,17 @@ describe('undo action descriptions', () => {
     expect(
       describeWorkspaceChange(before, { ...before, view: { ...before.view, graphNodeIds: [] } }),
     ).toBe('Remove 2 nodes');
+    const replaced = { ...before, view: { ...before.view, graphNodeIds: ['tx:b'] } };
+    expect(describeWorkspaceChange(before, replaced)).toBe('Change view');
+    expect(
+      describeWorkspaceChange(before, {
+        ...replaced,
+        annotations: {
+          ...before.annotations,
+          entities: { 'tx:b': { ...annotation, label: 'New' } },
+        },
+      }),
+    ).toBe('Edit workspace');
   });
 
   it('distinguishes hiding from removing and showing from adding', () => {
@@ -201,7 +212,7 @@ describe('undo action descriptions', () => {
         ...tagged,
         annotations: { ...tagged.annotations, tags: [{ ...tag, nodeIds: [] }] },
       }),
-    ).toBe('Remove tag');
+    ).toBe('Unassign tag');
     expect(
       describeWorkspaceChange(tagged, {
         ...tagged,

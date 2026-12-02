@@ -3,7 +3,7 @@ import { verboseTransaction } from '../../fixtures/verboseTransaction';
 import { transactionStatus } from '../../../src/App/Controls/Display/transactionStatus';
 import { withHistoryHeight, parseTransaction, type Transaction } from '../../../src/Core/ChainData';
 
-import { fetchTransaction } from '../../../src/Core/ChainData/api';
+import { classifyRpcFailure, fetchTransaction } from '../../../src/Core/ChainData/api';
 import { parseRpc } from '../../../server/rpc-schema';
 
 const hash = (n: number) => n.toString(16).padStart(64, '0');
@@ -214,26 +214,60 @@ describe('transaction status provenance and bounded header reuse', () => {
     expect(result.status?.blockHeight).toBeUndefined();
     expect(result.status?.confirmations).toBe(-1);
   });
+  it('checks activity with Core when an Electrum lookup references a cached inactive block', async () => {
+    const blockhash = hash(2010);
+    let coreHasTransaction = true;
+    const calls = mockRpc((request) => {
+      if (request.method === 'getblockheader')
+        return { hash: blockhash, height: 100, confirmations: -1 };
+      if (request.target === 'core' && !coreHasTransaction) throw new Error('No txindex');
+      return tx(1010, { status: { kind: 'confirmed', blockhash, confirmations: 1 } });
+    });
+    expect((await fetchTransaction('mainnet', hash(1010))).status?.kind).toBe('inactive');
+    coreHasTransaction = false;
+    expect((await fetchTransaction('mainnet', hash(1010))).status).toMatchObject({
+      kind: 'inactive',
+      confirmations: -1,
+      blockHeight: undefined,
+    });
+    expect(calls.filter((request) => request.method === 'getblockheader')).toHaveLength(2);
+  });
+  it('classifies invalid verbose placement values before deriving a transaction status', async () => {
+    mockRpc(() => ({ ...tx(1012), confirmations: { toString: null, valueOf: null } }));
+    const failure = await fetchTransaction('mainnet', hash(1012)).catch((error: unknown) => error);
+    expect(classifyRpcFailure(failure)).toBe('invalid-response');
+  });
   it('detaches a consumer during shared metadata lookup without cancelling the survivor', async () => {
     const blockhash = hash(2006);
     const cancelled = new AbortController();
-    const survivor = new AbortController();
-    mockRpc(async (request, signal) => {
-      if (request.method === 'getrawtransaction')
-        return tx(1011, { status: { kind: 'confirmed' as const, blockhash, confirmations: 2 } });
-      cancelled.abort();
-      expect(signal?.aborted).toBe(false);
-      return { hash: blockhash, height: 102, confirmations: 2 };
+    let reply!: () => void;
+    const header = new Promise((resolve) => {
+      reply = () => resolve({ hash: blockhash, height: 102, confirmations: 2 });
     });
-    const results = await Promise.allSettled([
+    const calls = mockRpc((request) => {
+      if (request.method === 'getrawtransaction')
+        return tx(Number.parseInt(request.params[0] as string, 16), {
+          status: { kind: 'confirmed' as const, blockhash, confirmations: 2 },
+        });
+      return header;
+    });
+    const pending = Promise.allSettled([
       fetchTransaction('mainnet', hash(1011), cancelled.signal),
-      fetchTransaction('mainnet', hash(1011), survivor.signal),
+      fetchTransaction('mainnet', hash(1013)),
     ]);
+    await vi.waitFor(() => {
+      expect(calls.filter(({ method }) => method === 'getrawtransaction')).toHaveLength(2);
+      expect(calls.filter(({ method }) => method === 'getblockheader')).toHaveLength(1);
+    });
+    cancelled.abort();
+    reply();
+    const results = await pending;
     expect(results[0].status).toBe('rejected');
     expect(results[1]).toMatchObject({
       status: 'fulfilled',
       value: { status: { kind: 'confirmed' as const, blockHeight: 102 } },
     });
+    expect(calls.filter(({ method }) => method === 'getblockheader')).toHaveLength(1);
   });
   it('bounds retained immutable block coordinates to 512 records', async () => {
     let headers = 0;
@@ -250,6 +284,8 @@ describe('transaction status provenance and bounded header reuse', () => {
       return { hash: request.params[0], height: 100, confirmations: 1 };
     });
     for (let id = 3000; id < 3513; id++) await fetchTransaction('mainnet', hash(id));
+    expect(headers).toBe(513);
+    await fetchTransaction('mainnet', hash(3001));
     expect(headers).toBe(513);
     await fetchTransaction('mainnet', hash(3000));
     expect(headers).toBe(514);

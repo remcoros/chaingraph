@@ -4,6 +4,7 @@ import { parseWorkspace } from '../../Persistence';
 import { encryptWorkspace, decryptWorkspace } from '../Codec/encryptedEnvelope';
 import { createBrowserWorkspaceStore } from './workspaceStoreFixture';
 import { STORAGE_KEY } from '../Browser/workspaceStorage';
+import { WorkspacePersistenceImplementation } from '../workspacePersistence';
 
 const password = 'test workspace passphrase';
 function memoryStorage(initial: string | null = null) {
@@ -183,6 +184,20 @@ describe('workspace persistence state transitions', () => {
       await expect(store.persist(w.id)).rejects.toThrow('malformed');
       expect(storage.raw()).toBe(original);
     }
+  });
+
+  it('rejects a blank name at publication and keeps the previous saved workspace readable', async () => {
+    const storage = memoryStorage();
+    const persistence = new WorkspacePersistenceImplementation({ storage });
+    const workspace = createWorkspace('Original', 'mainnet');
+    await persistence.save(workspace, password);
+    const previous = storage.raw();
+    await expect(persistence.save({ ...workspace, name: '   ' }, password)).rejects.toThrow();
+    expect(storage.raw()).toBe(previous);
+    const reloaded = new WorkspacePersistenceImplementation({ storage });
+    await expect(reloaded.load(reloaded.list()[0], password)).resolves.toMatchObject({
+      name: 'Original',
+    });
   });
 
   it('validates optional description size without requiring it in legacy workspaces', () => {

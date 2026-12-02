@@ -454,8 +454,9 @@ function FlowColumn({
                       ? 'Script output'
                       : 'Unknown';
           const selected = isEditing(entry);
-          const value =
-            entry.valueSats === undefined
+          const value = entry.coinbase
+            ? undefined
+            : entry.valueSats === undefined
               ? 'Value not loaded'
               : formatBitcoinAmount(entry.valueSats);
           return (
@@ -515,11 +516,13 @@ function FlowColumn({
                     {role}
                   </span>
                 )}
-                <Amount
-                  className="wallet-flow-amount"
-                  value={entry.valueSats}
-                  unknown="Value not loaded"
-                />
+                {!entry.coinbase && (
+                  <Amount
+                    className="wallet-flow-amount"
+                    value={entry.valueSats}
+                    unknown="Value not loaded"
+                  />
+                )}
               </div>
             </div>
           );

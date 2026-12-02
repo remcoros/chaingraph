@@ -30,6 +30,32 @@ it.each([
     expect(loaded!.config.build!.outDir).toBe(expectedDirectory);
     expect(loaded!.config.define!.__DEMO_MODE__).toBe(demo === '1');
     expect(loaded!.config.envDir).toBe(false);
+    expect(!!loaded!.config.server!.proxy?.['/api']).toBe(demo !== '1');
+    expect(!!loaded!.config.preview!.proxy?.['/api']).toBe(demo !== '1');
+  },
+);
+
+it.each([
+  'https://static.invalid/demo/',
+  '//static.invalid/demo/',
+  '/demo?query',
+  '/demo#section',
+  '/\\static.invalid/',
+])('rejects a demo build base that is not an absolute same-origin path: %s', async (base) => {
+  vi.stubEnv('CHAINGRAPH_DEMO', '1');
+  vi.stubEnv('CHAINGRAPH_BASE_PATH', base);
+  await expect(
+    loadConfigFromFile({ command: 'build', mode: 'production' }, 'vite.config.ts'),
+  ).rejects.toThrow('CHAINGRAPH_BASE_PATH');
+});
+
+it.each(['https://github.com/./project', 'https://github.com/example/../'])(
+  'rejects dot segments in the configured repository link: %s',
+  async (source) => {
+    vi.stubEnv('CHAINGRAPH_SOURCE_URL', source);
+    await expect(
+      loadConfigFromFile({ command: 'build', mode: 'production' }, 'vite.config.ts'),
+    ).rejects.toThrow('CHAINGRAPH_SOURCE_URL');
   },
 );
 
@@ -102,7 +128,7 @@ it('skips a superseded build, including an older workflow rerun', async () => {
 it('does not admit deployment when the current main commit cannot be checked', async () => {
   const fixture = await freshnessFixture();
   try {
-    expect(fixture.run('', 1).status).not.toBe(0);
+    expect(fixture.run('', 1).status).toBe(1);
     expect(await readFile(fixture.output, 'utf8')).toBe('');
   } finally {
     await rm(fixture.directory, { recursive: true, force: true });

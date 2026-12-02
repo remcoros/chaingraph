@@ -28,7 +28,7 @@ export function logFailure({ component, operation, error, network }: Failure) {
     ...(network ? { network } : {}),
     errorName: error instanceof Error ? error.name : 'UnknownError',
     errorMessage: error instanceof Error ? error.message : 'Unknown failure',
-    ...(typeof errno.code === 'string' ? { errorCode: errno.code } : {}),
+    ...(typeof errno?.code === 'string' ? { errorCode: errno.code } : {}),
     ...(error instanceof SafeError ? { status } : {}),
   };
   if (level === 'error') console.error(JSON.stringify(record));

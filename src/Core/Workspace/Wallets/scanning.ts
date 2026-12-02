@@ -115,7 +115,11 @@ export async function scanWallet(
     );
     while (index < options.maxIndex && (gap < options.gap || index <= knownUsed)) {
       scanSignal.throwIfAborted();
-      const size = Math.min(10, options.maxIndex - index);
+      const size = Math.min(
+        10,
+        options.maxIndex - index,
+        Math.max(options.gap - gap, knownUsed - index + 1),
+      );
       const derived = deriveAddresses(wallet.key, network, wallet.scriptType, branch, index, size);
       const histories = await Promise.all(
         derived.map((d) =>
@@ -208,12 +212,16 @@ export async function scanWallet(
   const toLoad = pending.slice(0, MAX_SCAN_TRANSACTIONS);
   let loaded = 0;
   const transactions = await mapLimit(toLoad, TRANSACTION_BATCH_CONCURRENCY, async (id) => {
-    const tx = await fetchTransaction(network, id, options.signal, heights.get(id), fetchHints);
+    const tx = await fetchTransaction(network, id, scanSignal, heights.get(id), fetchHints);
+    scanSignal.throwIfAborted();
     options.onProgress?.({
       done: checked,
       message: `${wallet.name}: loading transactions ${++loaded}/${toLoad.length}`,
     });
     return tx;
+  }).catch((error: unknown) => {
+    scanController.abort();
+    throw error;
   });
   const pendingSet = new Set(pending);
   for (const id of allIds) {

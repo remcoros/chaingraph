@@ -33,5 +33,11 @@ COPY --from=build /app/LICENSE /app/THIRD_PARTY_NOTICES.md /app/package.json /ap
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e 'fetch(`http://127.0.0.1:${process.env.SERVER_PORT || 3000}/`, {method:"HEAD", signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
+  CMD node -e '\
+    const bind = process.env.SERVER_HOST || "127.0.0.1"; \
+    const hostname = bind === "0.0.0.0" ? "127.0.0.1" : bind === "::" ? "::1" : bind; \
+    const port = process.env.SERVER_PORT || 3000; \
+    require("node:http").request({ hostname, port, path: "/", method: "HEAD", signal: AbortSignal.timeout(3000) }, \
+      (response) => process.exit(response.statusCode >= 200 && response.statusCode < 300 ? 0 : 1)) \
+      .on("error", () => process.exit(1)).end();'
 CMD ["node", "server.cjs"]

@@ -61,15 +61,16 @@ it('uses authoritative scripts for address outpoints rather than a conflicting d
 
 it('retains exact supporting records from every grouped finding', () => {
   const workspace = fixture();
-  const extraTx = 'a'.repeat(64);
+  const extraTx = 'c'.repeat(64);
+  const otherTx = 'd'.repeat(64);
   workspace.analysis.findings = [
     {
       id: 'one',
       algorithm: 'cioh-v2',
       title: 'One',
       description: '',
-      nodeIds: [`out:${TX_FUNDING}:0`],
-      txids: [TX_FUNDING],
+      nodeIds: [`out:${otherTx}:0`],
+      txids: [otherTx],
       createdAt: '2026-09-01T00:00:00Z',
     },
     {
@@ -106,5 +107,7 @@ it('retains exact supporting records from every grouped finding', () => {
     reviews,
   });
   expect(related.outputs).toContain(`out:${extraTx}:1`);
+  expect(related.outputs).toContain(`out:${otherTx}:0`);
   expect(related.transactions).toContain(`tx:${extraTx}`);
+  expect(related.transactions).toContain(`tx:${otherTx}`);
 });

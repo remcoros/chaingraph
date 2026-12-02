@@ -8,12 +8,16 @@ import { runReleaseCli } from './release/release.lib.mjs';
 
 const runner = {
   run(command, args, options = {}) {
+    let stdio = ['ignore', 'pipe', 'pipe'];
+    if (options.inherit) stdio = 'inherit';
+    // An explicit false streams diagnostic commands without mixing into JSON stdout.
+    if (options.inherit === false) stdio = ['inherit', stderr, stderr];
     const result = spawnSync(command, args, {
       cwd: options.cwd,
       encoding: 'utf8',
       env: process.env,
       maxBuffer: 16 * 1024 * 1024,
-      stdio: options.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+      stdio,
     });
     if (result.error) throw result.error;
     if (result.signal) {
@@ -37,8 +41,14 @@ const runner = {
 
 async function prompt(question) {
   const readline = createInterface({ input: stdin, output: stderr });
+  const controller = new AbortController();
+  readline.once('close', () => controller.abort());
   try {
-    return await readline.question(question);
+    return await readline.question(question, { signal: controller.signal });
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+    stderr.write('\nConfirmation cancelled.\n');
+    return '';
   } finally {
     readline.close();
   }

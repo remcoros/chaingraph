@@ -55,7 +55,7 @@ examples without a backend.
 
 - A **Bitcoin Core** node and an **Electrum server** (Fulcrum is what Chaingraph is
   tested with) for mainnet, testnet4, or both. Each network uses its own pair.
-- Node.js 24 or newer for a native install, or Docker with Compose v2.
+- Node.js 24.15 or a newer 24.x release, or Node.js 26+ for a native install. Docker with Compose v2 is also supported.
 - A modern browser with WebGL. Encrypted workspaces need a secure context, so
   use `localhost` or HTTPS.
 
@@ -154,8 +154,8 @@ Primary key fingerprint: 9D1B D304 339B 2D31 CFA5  637A 2F5B 10B9 29CA C959
 
 GnuPG may warn that the key is not certified with a trusted signature. That
 means you have not marked it trusted locally; still require the fingerprint
-above. Confirm that the mapping's source commit equals
-`git rev-parse "$TAG^{commit}"`, then deploy `image.name@image.indexDigest` from
+above. Confirm that the mapping's `source.tag` equals `$TAG` and its source
+commit equals `git rev-parse "$TAG^{commit}"`. Deploy `image.name@image.indexDigest` from
 the mapping as `CHAINGRAPH_IMAGE`. The [deployment guide](docs/deployment.md)
 covers that path. Advanced users can
 [rebuild and compare a native OCI descriptor](REPRODUCIBILITY.md).

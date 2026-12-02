@@ -2,6 +2,7 @@ import { Amount } from '../../../../Controls/Display/Amount';
 import {
   memo,
   startTransition,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -192,6 +193,16 @@ function buildWalletRowTagIndex(
       links: [],
     },
   );
+}
+
+function relatedSelectionEntity(row: WalletRow) {
+  return {
+    id: row.key,
+    address: row.address,
+    txid: row.txid,
+    transactionIds:
+      row.kind === 'address' && row.relationshipDirection ? row.contextTransactionIds : undefined,
+  };
 }
 
 function walletCategoryScanState(
@@ -607,41 +618,52 @@ export function WalletReviewPanel(
     [typeIds, categories],
   );
   const allTypes = categories.every((category) => selectedTypes.includes(category.id));
+  const matchesReviewFilters = useCallback(
+    (item: WalletReviewItem) => {
+      if (status === 'open' && !isOutstandingReview(item)) return false;
+      if (status === 'later' && (item.satisfied || item.changed || item.status !== 'later'))
+        return false;
+      if (
+        status === 'decided' &&
+        !item.satisfied &&
+        (item.changed || !isCompletedReview({ status: item.status }))
+      )
+        return false;
+      if (
+        scopeFilter !== 'all' &&
+        !(item.scopes ?? [item.scope]).includes(scopeFilter as ReviewScope)
+      )
+        return false;
+      return (
+        allTypes ||
+        matchesWalletCategory(item, selectedTypes, {
+          annotations: {
+            entities: workspace.annotations.entities,
+            tags: workspace.annotations.tags,
+          },
+          analysis: { findings: workspace.analysis.findings },
+          wallets: { reviews: workspace.wallets.reviews },
+        })
+      );
+    },
+    [
+      status,
+      scopeFilter,
+      allTypes,
+      selectedTypes,
+      workspace.annotations.entities,
+      workspace.annotations.tags,
+      workspace.analysis.findings,
+      workspace.wallets.reviews,
+    ],
+  );
   const filteredRows = useMemo(() => {
     if (tab !== 'review')
       return reviewOnly
         ? statusFiltered.filter((row) => row.reviews.some(isOutstandingReview))
         : statusFiltered;
-    return statusFiltered.filter(
-      (row) =>
-        (scopeFilter === 'all' ||
-          row.reviews.some((item) =>
-            (item.scopes ?? [item.scope]).includes(scopeFilter as ReviewScope),
-          )) &&
-        (allTypes ||
-          row.reviews.some((item) =>
-            matchesWalletCategory(item, selectedTypes, {
-              annotations: {
-                entities: workspace.annotations.entities,
-                tags: workspace.annotations.tags,
-              },
-              analysis: { findings: workspace.analysis.findings },
-              wallets: { reviews: workspace.wallets.reviews },
-            }),
-          )),
-    );
-  }, [
-    tab,
-    allTypes,
-    reviewOnly,
-    scopeFilter,
-    statusFiltered,
-    selectedTypes,
-    workspace.annotations.entities,
-    workspace.annotations.tags,
-    workspace.analysis.findings,
-    workspace.wallets.reviews,
-  ]);
+    return statusFiltered.filter((row) => row.reviews.some(matchesReviewFilters));
+  }, [tab, reviewOnly, statusFiltered, matchesReviewFilters]);
   const displayedRows = filteredRows.slice(0, limit);
   const previousShown = shown.entry === navigationState.entry ? shown : undefined;
   const initialReviewLoading =
@@ -709,8 +731,11 @@ export function WalletReviewPanel(
       ? [
           ...new Map(
             selectedRows
+              .filter((row) => filteredKeys.has(row.key))
               .flatMap((row) => row.reviews)
-              .filter((item) => !item.legacyOutputReview)
+              .filter(
+                (item) => !item.legacyOutputReview && !item.satisfied && matchesReviewFilters(item),
+              )
               .map((item) => [item.key, item]),
           ).values(),
         ]
@@ -999,15 +1024,8 @@ export function WalletReviewPanel(
     </>
   );
 
-  const related = (row: WalletRow) => ({
-    id: row.key,
-    address: row.address,
-    txid: row.txid,
-    transactionIds:
-      row.kind === 'address' && row.relationshipDirection ? row.contextTransactionIds : undefined,
-  });
-  const relatedCandidates = useMemo(() => filteredRows.map(related), [filteredRows]);
-  const relatedSeeds = (batching ? selectedRows : []).map(related);
+  const relatedCandidates = useMemo(() => filteredRows.map(relatedSelectionEntity), [filteredRows]);
+  const relatedSeeds = (batching ? selectedRows : []).map(relatedSelectionEntity);
   const hasRelatedMatches =
     matchRelatedEntities(relatedCandidates, relatedSeeds, 'address').length > 0 ||
     matchRelatedEntities(relatedCandidates, relatedSeeds, 'transaction').length > 0;
